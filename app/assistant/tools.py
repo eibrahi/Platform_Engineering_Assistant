@@ -1,0 +1,83 @@
+from langchain_core.tools import tool
+
+from app.schemas.platform import Environment, PlatformRead
+from app.schemas.incident import IncidentStatus, IncidentSeverity, IncidentRead
+from app.services import platforms as platform_service
+from app.services import incidents as incident_service
+
+# Höchstzahl an Incidents pro Tool-Aufruf (spart Token)
+MAX_INCIDENTS = 50
+
+
+def build_tools(session_factory) -> list:
+    """
+    Baut die Lese-Tools des Assistenten.
+    session_factory liefert pro Aufruf eine Datenbank-Session als Kontextmanager
+    (in Produktion SessionLocal, im Test lambda: nullcontext(db_session)).
+    """
+
+    @tool
+    def list_platforms(environment: Environment | None = None) -> list[dict]:
+        """
+        Listet alle Plattformen (z. B. Databricks-Workspaces) aus der Datenbank auf,
+        sortiert nach id.
+
+        Benutze dieses Tool, wenn nach Plattformen, Workspaces oder Umgebungen gefragt
+        wird, oder wenn du die id einer Plattform brauchst (z. B. um danach ihre
+        Incidents abzufragen).
+        Args:
+            environment: Optionaler Filter auf die Umgebung: 'dev', 'test' oder 'prod'.
+            Weglassen, um alle Plattformen zu bekommen.
+        """
+        with session_factory() as db:
+            platforms = platform_service.list_platforms(db, environment)
+            return [PlatformRead.model_validate(p).model_dump(mode='json') for p in platforms]
+
+    @tool
+    def get_platform(platform_id: int) -> dict | str:
+        """
+        Liest eine einzelne Plattform (z. B. einen Databricks-Workspace) mit allen Feldern.
+
+        Benutze dieses Tool, wenn du Details zu einer bestimmten Plattform brauchst und
+        ihre id schon kennst. Die id bekommst du über list_platforms.
+        Gibt es die Plattform nicht, kommt die Meldung "Plattform <id> nicht gefunden" zurück.
+
+        Args:
+            platform_id: Die id der Plattform.
+        """
+        with session_factory() as db:
+            platform = platform_service.get_platform(db, platform_id)
+            if platform is None:
+                return f'Plattform {platform_id} nicht gefunden'
+            return PlatformRead.model_validate(platform).model_dump(mode='json')
+
+    @tool
+    def list_incidents(
+            platform_id: int | None = None,
+            status: IncidentStatus | None = None,
+            severity: IncidentSeverity | None = None,
+    ) -> list[dict]:
+        """
+        Listet Incidents aus der Datenbank auf, die neuesten zuerst.
+
+        Benutze dieses Tool, wenn nach Incidents, Störungen oder Problemen gefragt wird,
+        z. B. "Welche Incidents sind bei DBTX_Prod offen?". Die platform_id bekommst du
+        über list_platforms. Es kommen höchstens 50 Incidents zurück; bei vielen Treffern
+        enger filtern.
+
+        Args:
+            platform_id: Optional, nur Incidents dieser Plattform.
+            status: Optional, 'open', 'investigating' oder 'resolved'.
+            severity: Optional, 'low', 'medium', 'high' oder 'critical'.
+        """
+        with session_factory() as db:
+            incidents = incident_service.list_incidents(
+                db,
+                platform_id=platform_id,
+                status=status,
+                severity=severity,
+                limit=MAX_INCIDENTS
+            )
+            return [IncidentRead.model_validate(i).model_dump(mode='json') for i in incidents]
+
+    return [list_platforms, get_platform, list_incidents]

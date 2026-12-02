@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Response, status
 
 from app.models import Platform
 from app.routers.common import DbSession, commit_or_409, get_or_404
 from app.schemas.platform import Environment, PlatformCreate, PlatformRead, PlatformUpdate
+from app.services import platforms as platform_service
 
 router = APIRouter(prefix='/api/platforms', tags=['platforms'])
 
@@ -21,15 +21,15 @@ def create_platform(data: PlatformCreate, db: DbSession):
 
 @router.get('', response_model=list[PlatformRead])
 def list_platforms(db: DbSession, environment: Environment | None = None):
-    query = select(Platform).order_by(Platform.id)
-    if environment is not None:
-        query = query.where(Platform.environment == environment)
-    return db.scalars(query).all()
+    return platform_service.list_platforms(db, environment)
 
 
 @router.get('/{platform_id}', response_model=PlatformRead)
 def get_platform(platform_id: int, db: DbSession):
-    return get_or_404(db, Platform, platform_id, 'Plattform')
+    platform = platform_service.get_platform(db, platform_id)
+    if platform is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Plattform nicht gefunden')
+    return platform
 
 
 @router.put('/{platform_id}', response_model=PlatformRead)

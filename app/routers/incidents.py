@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func
 
 from app.models import Incident, Platform
 from app.routers.common import DbSession, get_or_404
 from app.schemas.incident import IncidentCreate, IncidentRead, IncidentSeverity, IncidentStatus, IncidentUpdate
+from app.services import incidents as incident_service
 
 router = APIRouter(prefix='/api/incidents', tags=['incidents'])
 
@@ -26,14 +27,7 @@ def list_incidents(
     status: IncidentStatus | None = None,
     severity: IncidentSeverity | None = None,
 ):
-    query = select(Incident).order_by(Incident.created_at.desc(), Incident.id.desc())
-    if platform_id is not None:
-        query = query.where(Incident.platform_id == platform_id)
-    if status is not None:
-        query = query.where(Incident.status == status)
-    if severity is not None:
-        query = query.where(Incident.severity == severity)
-    return db.scalars(query).all()
+    return incident_service.list_incidents(db, platform_id, status, severity)
 
 
 @router.get('/{incident_id}', response_model=IncidentRead)
