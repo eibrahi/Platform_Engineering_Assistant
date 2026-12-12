@@ -53,14 +53,17 @@ teilen.
 - **WHEN** ein Benutzer in einer neuen Unterhaltung nach dem Namen fragt                                                                              
 - **THEN** kennt der Assistent ihn nicht                                                                                                              
                                                                                                                                                     
-### Requirement: Lesbaren Verlauf speichern                                                                                                           
-Das System SHALL Frage und Antwort als zwei Zeilen in messages speichern (role = user und role = assistant). Schlägt der Aufruf des Modells fehl, MUST
-nichts gespeichert werden.                                                                                                                            
-                                                                                                                                                    
-#### Scenario: Erfolgreicher Austausch                                                                                                                
-- **WHEN** der Assistent eine Frage beantwortet                                                                                                       
-- **THEN** enthält messages für diese Unterhaltung genau eine neue Zeile mit role = user und eine mit role = assistant                                
-                                                                                                                                                    
+### Requirement: Lesbaren Verlauf speichern
+Das System SHALL Frage und Antwort als zwei Zeilen in messages speichern (role = user und role = assistant). Schlägt der Aufruf des Modells fehl, MUST in messages nichts gespeichert und keine neue Unterhaltung angelegt werden. Der fehlgeschlagene Lauf wird nur im Protokoll (agent_runs) festgehalten.
+
+#### Scenario: Erfolgreicher Austausch
+- **WHEN** der Assistent eine Frage beantwortet
+- **THEN** enthält messages für diese Unterhaltung genau eine neue Zeile mit role = user und eine mit role = assistant
+
+#### Scenario: Fehlgeschlagener Austausch
+- **WHEN** der Aufruf des Modells in einer bestehenden Unterhaltung fehlschlägt
+- **THEN** antwortet die API mit 500, und messages enthält für diese Unterhaltung keine neue Zeile
+
 ### Requirement: Verhalten des Assistenten                                                                                                            
 Der Assistent SHALL als Platform-Engineering-Assistent für Cloud, Azure, Databricks, Deployments und IT-Infrastruktur auftreten, auf Deutsch kurz und 
 präzise antworten und ehrlich sagen, wenn er etwas nicht weiß. Das Modell ist gpt-4.1-mini mit temperature = 0.
