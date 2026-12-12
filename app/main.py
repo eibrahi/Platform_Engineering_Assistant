@@ -5,7 +5,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 
 from app.assistant.graph import build_graph
 from app.config import settings
-from app.routers import assistant, incidents, platforms, users
+from app.routers import agent_runs, assistant, incidents, platforms, users
 
 
 @asynccontextmanager
@@ -28,6 +28,7 @@ app.include_router(platforms.router)
 app.include_router(users.router)
 app.include_router(incidents.router)
 app.include_router(assistant.router)
+app.include_router(agent_runs.router)
 
 
 @app.get('/health', tags=['system'])

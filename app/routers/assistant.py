@@ -1,14 +1,19 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+# Header fällt weg: Der einzige Header-Parameter saß in get_current_user, und der ist umgezogen
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from langchain_core.messages import HumanMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Conversation, Message, User
-from app.routers.common import DbSession
+# User bleibt: get_own_conversation verwendet ihn als Typ
+from app.models import AgentRun, Conversation, Message, User
+# CurrentUser kommt jetzt aus common.py, genau wie DbSession
+from app.routers.common import CurrentUser, DbSession
 from app.schemas.assistant import ChatRequest, ChatResponse, ConversationRead, MessageRead
+from app.services.agent_runs import build_run_output
 
 router = APIRouter(prefix='/api/assistant', tags=['assistant'])
 
@@ -18,17 +23,6 @@ def get_graph(request: Request) -> CompiledStateGraph:
 
 
 AssistantGraph = Annotated[CompiledStateGraph, Depends(get_graph)]
-
-
-def get_current_user(db: DbSession, x_user_id: Annotated[int, Header()]) -> User:
-    # Übergangslösung bis zum echten Login: Der Client sagt per Header, wer er ist
-    user = db.get(User, x_user_id)
-    if user is None or not user.is_active:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, 'Unbekannter oder deaktivierter User')
-    return user
-
-
-CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def get_own_conversation(db: Session, conversation_id: int, user: User) -> Conversation:
@@ -54,11 +48,56 @@ def chat(data: ChatRequest, db: DbSession, graph: AssistantGraph, user: CurrentU
 
     # 3. Graph aufrufen - thread_id ist die Unterhaltungs-ID
     config = {'configurable': {'thread_id': str(conversation.id)}}
-    result = graph.invoke({'messages': [HumanMessage(data.message)]}, config)
+    # Startzeit in Python merken: Der Server-Default now() wäre der Beginn der Transaktion
+    started_at = datetime.now(UTC)
+    # user.id JETZT merken: Nach rollback() sind alle geladenen Objekte abgelaufen
+    user_id = user.id
+    try:
+        result = graph.invoke({'messages': [HumanMessage(data.message)]}, config)
+    except Exception as exc:
+        # a) Erst zurückrollen: Frage und eine eventuell neue Unterhaltung verschwinden,
+        #    der lesbare Verlauf bleibt wie vor dem Request.
+        #    WICHTIG: rollback() VOR add(), sonst würde der Rollback den Lauf mit entfernen.
+        db.rollback()
+        # b) Dann den fehlgeschlagenen Lauf in der jetzt leeren Session anlegen
+        db.add(AgentRun(
+            agent_type='assistant',
+            status='failed',
+            user_id=user_id,
+            # Bestehende Unterhaltung: deren id (sie existiert weiter).
+            # Neue Unterhaltung: None, denn der Rollback hat sie entfernt.
+            # Genau das steht schon in data.conversation_id.
+            conversation_id=data.conversation_id,
+            input={'message': data.message},
+            # Kein build_run_output: Bei einer Exception gibt es kein result
+            output={'error': {'type': type(exc).__name__, 'message': str(exc)}},
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+        ))
+        # c) Nur den Lauf festschreiben
+        db.commit()
+        # d) Fehler erneut auslösen: FastAPI antwortet weiter mit 500, nichts wird verschluckt
+        raise
     answer = result['messages'][-1].content
 
-    # 4. Antwort speichern und alles gemeinsam festschreiben
+    # 4. Antwort speichern
     db.add(Message(conversation_id=conversation.id, role='assistant', content=answer))
+
+    # 5. Lauf protokollieren, in derselben Session: ein commit für Verlauf und Protokoll
+    db.add(AgentRun(
+        agent_type='assistant',
+        status='succeeded',
+        user_id=user.id,
+        conversation_id=conversation.id,
+        input={'message': data.message},
+        # result['messages'] ist mit Checkpointer die GANZE Unterhaltung,
+        # build_run_output nimmt sich nur den aktuellen Austausch heraus
+        output=build_run_output(result['messages']),
+        started_at=started_at,
+        finished_at=datetime.now(UTC),
+    ))
+
+    # 6. Alles gemeinsam festschreiben
     db.commit()
 
     return ChatResponse(conversation_id=conversation.id, answer=answer)

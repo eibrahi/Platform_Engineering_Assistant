@@ -35,6 +35,7 @@ class User(Base):
 
     deployments: Mapped[list['Deployment']] = relationship(back_populates='creator')
     conversations: Mapped[list['Conversation']] = relationship(back_populates='user')
+    agent_runs: Mapped[list['AgentRun']] = relationship(back_populates='user')
 
 
 class Platform(Base):
@@ -110,6 +111,8 @@ class AgentRun(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     platform_id: Mapped[int | None] = mapped_column(ForeignKey('platforms.id'), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), index=True)
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey('conversations.id'), index=True)
     agent_type: Mapped[str] = mapped_column(String(50))
     input: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -118,6 +121,8 @@ class AgentRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     platform: Mapped['Platform | None'] = relationship(back_populates='agent_runs')
+    user: Mapped['User | None'] = relationship(back_populates='agent_runs')
+    conversation: Mapped['Conversation | None'] = relationship(back_populates='agent_runs')
 
 
 class Conversation(Base):
@@ -133,6 +138,7 @@ class Conversation(Base):
     messages: Mapped[list['Message']] = relationship(
         back_populates='conversation', cascade='all, delete-orphan', order_by='Message.created_at'
     )
+    agent_runs: Mapped[list['AgentRun']] = relationship(back_populates='conversation')
 
 
 class Message(Base):

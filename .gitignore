@@ -24,3 +24,6 @@ Thumbs.db
 dist/
 build/
 *.egg-info/
+
+# Lokale Tool-Konfiguration
+.mcp.json
