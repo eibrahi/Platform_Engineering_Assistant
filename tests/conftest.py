@@ -61,3 +61,26 @@ def client(db_session) -> Iterator[TestClient]:
 def tools(db_session):
     tool_list = build_tools(session_factory=lambda: nullcontext(db_session))
     return {t.name: t for t in tool_list}
+
+
+class FailingModel(GenericFakeChatModel):
+    """Wirft bei jedem Aufruf eine Exception, z. B. 'OpenAI nicht erreichbar'."""
+
+    def bind_tools(self, tools, **kwargs):
+        # Wie bei FakeToolModel: Der Graph ruft bind_tools auf, wir ändern nichts
+        return self
+
+    def _generate(self, *args, **kwargs):
+        # _generate ist die Stelle, an der ein echtes Modell die API aufrufen würde
+        raise RuntimeError('OpenAI nicht erreichbar')
+
+
+@pytest.fixture
+def failing_client(db_session) -> Iterator[TestClient]:
+    """Wie client, aber Server-Exceptions werden zur 500, so wie bei einem echten Client."""
+    app.dependency_overrides[get_db] = lambda: db_session
+    # Standardmäßig reicht TestClient die Exception an den Test weiter.
+    # Mit False bekommt der Test die Antwort 500 und kann danach in die DB schauen.
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
