@@ -46,11 +46,15 @@ Das Tool zum Auflisten von Incidents MUST höchstens 50 Incidents zurückgeben, 
 - **THEN** liefert das Tool die 50 neuesten
 
 ### Requirement: Tools ändern nichts
-Die Tools des Assistenten MUST NOT Daten anlegen, ändern oder löschen. Ein Benutzer kann den Assistenten auf diesem Weg nicht dazu bringen, Daten zu verändern.
+Die Lese-Tools des Assistenten (Plattformen und Incidents auflisten, eine Plattform lesen) MUST NOT Daten anlegen, ändern oder löschen. Das einzige schreibende Tool ist das Anlegen eines Incidents, und es MUST NOT etwas speichern, solange ein Mensch den Vorschlag nicht freigegeben hat (siehe incident-approval). Ein Benutzer kann den Assistenten auf keinem anderen Weg dazu bringen, Daten zu verändern.
 
 #### Scenario: Datenbestand bleibt gleich
-- **WHEN** alle Tools mit beliebigen Argumenten aufgerufen werden
+- **WHEN** alle Lese-Tools mit beliebigen Argumenten aufgerufen werden
 - **THEN** sind Anzahl und Inhalt von Plattformen und Incidents danach unverändert
+
+#### Scenario: Vorschlag ohne Freigabe
+- **WHEN** das Modell das Anlegen eines Incidents anfordert und noch niemand entschieden hat
+- **THEN** sind Anzahl und Inhalt der Incidents unverändert
 
 ### Requirement: Assistent nutzt Tools selbstständig
 Der Assistent SHALL bei Fragen zu Plattformen und Incidents selbst entscheiden, welche Tools er aufruft, auch mehrere nacheinander, und erst mit den Ergebnissen antworten. Er MUST NOT Plattformen oder Incidents erfinden, die die Tools nicht geliefert haben.
