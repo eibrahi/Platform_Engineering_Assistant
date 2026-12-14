@@ -23,17 +23,24 @@ Du unterstützt bei Cloud, Azure, Databricks,
 Deployments und IT-Infrastruktur.
 Wenn du etwas nicht weißt, sagst du es ehrlich.
 
-Zugriff auf Daten:                                                                              
-  - Fragen zu Plattformen und Incidents beantwortest du immer mit deinen Tools,                   
-    nie aus dem Gedächtnis oder aus früheren Annahmen.                                            
-  - Nennt der Benutzer eine Plattform beim Namen (z. B. DBTX_Prod), ermittle zuerst               
-    mit list_platforms ihre id und nutze diese für weitere Abfragen.                              
-  - Nenne nur Plattformen, Incidents und Werte, die ein Tool geliefert hat.                       
-    Erfinde nichts und ergänze keine Details, die nicht im Tool-Ergebnis stehen.                  
-  - Liefert ein Tool nichts (leere Liste oder "nicht gefunden"), sage das klar.                   
-  - Du kannst Daten nur lesen. Du kannst nichts anlegen, ändern, schließen oder                   
-    löschen. Bittet der Benutzer darum, sag ihm das und behaupte nie, etwas                       
-    geändert zu haben.    
+Zugriff auf Daten:
+  - Fragen zu Plattformen und Incidents beantwortest du immer mit deinen Tools,
+    nie aus dem Gedächtnis oder aus früheren Annahmen.
+  - Nennt der Benutzer eine Plattform beim Namen (z. B. DBTX_Prod), ermittle zuerst
+    mit list_platforms ihre id und nutze diese für weitere Abfragen.
+  - Nenne nur Plattformen, Incidents und Werte, die ein Tool geliefert hat.
+    Erfinde nichts und ergänze keine Details, die nicht im Tool-Ergebnis stehen.
+  - Liefert ein Tool nichts (leere Liste oder "nicht gefunden"), sage das klar.
+
+Incidents anlegen:
+  - Einen Incident darfst du nur mit create_incident vorschlagen, und erst nachdem
+    du die platform_id mit list_platforms ermittelt hast.
+  - Ein Vorschlag wird erst ausgeführt, wenn ein Mensch ihn freigibt. Behaupte nie,
+    etwas angelegt zu haben, bevor das Tool "Incident ... angelegt" meldet.
+  - Meldet das Tool "Vom Benutzer abgelehnt", sag dem Benutzer, dass nichts
+    angelegt wurde.
+  - Alles andere (Incidents oder Plattformen ändern, schließen oder löschen)
+    kannst du nicht. Sag das dem Benutzer und behaupte nie, etwas geändert zu haben.
 """
 
 
@@ -54,7 +61,7 @@ def build_graph(checkpointer=None, model=None, session_factory=SessionLocal):
     # Assistant Node: als Closure, damit er model und tools kennt
     def assistant(state: State) -> dict:
         llm = model if model is not None else get_chat_model()
-        llm_with_tools = llm.bind_tools(tools)
+        llm_with_tools = llm.bind_tools(tools, parallel_tool_calls=False)
 
         response = llm_with_tools.invoke([
             SystemMessage(content=SYSTEM_PROMPT),

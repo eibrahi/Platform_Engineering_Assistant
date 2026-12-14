@@ -82,6 +82,9 @@ def test_two_questions_create_two_runs_in_same_conversation(client, db_session):
 def _use_failing_graph(db_session):
     """Ersetzt den Graphen durch einen, dessen Modell sofort eine Exception wirft."""
     graph = build_graph(
+        # Checkpointer nötig: Bei bestehender Unterhaltung fragt chat zuerst mit
+        # get_state() nach einem wartenden Vorschlag, und das geht nur mit Checkpointer.
+        checkpointer=InMemorySaver(),
         model=FailingModel(messages=iter([])),  # messages ist Pflicht, wird aber nie gelesen
         session_factory=lambda: nullcontext(db_session),
     )

@@ -1,6 +1,6 @@
 <h1 align="center">Platform Engineering Assistant</h1>
 
-<h3 align="center">Geplanter Technologie-Stack</h3>
+<h3 align="center">Technologie-Stack (umgesetzt und geplant)</h3>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
@@ -12,15 +12,28 @@
   <img src="https://img.shields.io/badge/Terraform-844FBA?style=flat-square&logo=terraform&logoColor=white" alt="Terraform" />
   <img src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square" alt="LangGraph" />
+  <img src="https://img.shields.io/badge/OpenAI-412991?style=flat-square" alt="OpenAI" />
+  <img src="https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit&logoColor=white" alt="Streamlit" />
   <img src="https://img.shields.io/badge/Langfuse-1F2937?style=flat-square" alt="Langfuse" />
   <img src="https://img.shields.io/badge/LLM%20%26%20RAG-6D28D9?style=flat-square" alt="LLM und RAG" />
   <img src="https://img.shields.io/badge/Git-F05032?style=flat-square&logo=git&logoColor=white" alt="Git" />
 </p>
 
 
-**Ein geplanter KI-gestützter Assistent für Aufbau, Änderung und Betrieb von Azure- und Databricks-Datenplattformen.** Er übersetzt Anforderungen in nachvollziehbare technische Schritte: Umgebung prüfen, Unternehmensstandards berücksichtigen, Deployment planen, Freigabe einholen, ausführen und das Ergebnis überwachen.
+**Ein KI-gestützter Assistent für Aufbau, Änderung und Betrieb von Azure- und Databricks-Datenplattformen.** Er übersetzt Anforderungen in nachvollziehbare technische Schritte: Umgebung prüfen, Unternehmensstandards berücksichtigen, Deployment planen, Freigabe einholen, ausführen und das Ergebnis überwachen.
 
-> **Projektstatus:** Diese README beschreibt die Zielarchitektur und die geplante Entwicklung. Die genannten Integrationen und Workflows sind erst verfügbar, wenn sie im Repository implementiert sind. Umgesetzt ist der erste Meilenstein: eine FastAPI-Anwendung mit PostgreSQL und den Endpunkten für Plattformen, Users und Incidents (siehe [Lokal starten](#lokal-starten)).
+> **Projektstatus (Dezember 2026):** Diese README beschreibt die Zielarchitektur. Was davon schon im Repository läuft, zeigt die Spalte „Status“ in [API-Konzept](#api-konzept) und [Entwicklungsplan](#entwicklungsplan).
+>
+> **Umgesetzt:**
+> - FastAPI mit PostgreSQL für Plattformen, Users und Incidents
+> - Ein Assistant-Chat mit LangGraph und OpenAI. Die Unterhaltungen werden als Postgres-Checkpoints gespeichert.
+> - Lese-Tools, mit denen der Assistent Plattformen und Incidents aus der Datenbank abfragt
+> - Ein Protokoll jedes Assistant-Laufs in `agent_runs` mit Lese-API
+> - Eine Chat-Oberfläche mit Streamlit
+>
+> **In Arbeit:** Der Assistent soll Incidents vorschlagen können. Angelegt werden sie erst, wenn ein Mensch zustimmt (Human-in-the-loop über LangGraph `interrupt()`).
+>
+> **Noch nicht angebunden:** Azure, Databricks, Terraform, RAG und Langfuse.
 
 ## Welches Problem löst das Projekt?
 
@@ -60,7 +73,7 @@ flowchart TD
 
 Die relationale Datenbank beantwortet Fragen wie „Welche Plattform existiert?“ und „Welches Deployment ist fehlgeschlagen?“. Die RAG-Suche beantwortet Fragen wie „Welcher Standard gilt für PROD?“ oder „Was empfiehlt das Runbook bei diesem Fehler?“. Für den aktuellen Zustand in Azure und Databricks fragt der Assistant die jeweiligen Systeme ab, gespeicherte Daten können veraltet sein.
 
-Geplante Kernobjekte sind `users`, `platforms`, `deployments`, `incidents`, `documents` und `agent_runs`. `conversations` und `messages` halten später den Chat-Kontext fest. Ein Deployment speichert unter anderem Status, zugehörige Plattform, Planreferenz, Freigabe und Ergebnis. Es wird im regulären Assistant-Workflow intern angelegt, der Nutzer muss keine Folge von CRUD-Endpunkten selbst bedienen.
+Kernobjekte sind `users`, `platforms`, `deployments`, `incidents`, `documents`, `agent_runs`, `conversations` und `messages`. Alle haben schon eine Tabelle. Per API und Assistant genutzt werden bisher `users`, `platforms`, `incidents`, `agent_runs` und `conversations`. Den eigentlichen Chat-Verlauf speichert der LangGraph-Checkpointer in Postgres, jede Unterhaltung als eigenen Thread. Ein Deployment speichert unter anderem Status, zugehörige Plattform, Planreferenz, Freigabe und Ergebnis. Es wird im regulären Assistant-Workflow intern angelegt, der Nutzer muss keine Folge von CRUD-Endpunkten selbst bedienen.
 
 ## Geplanter Ablauf: Plattform bereitstellen
 
@@ -99,9 +112,11 @@ Nicht jede Tabelle bekommt volles CRUD: **Stammdaten** werden frei verwaltet, **
 | Incidents | `POST/GET /api/incidents`, `GET/PUT /api/incidents/{id}` (kein Löschen) | ✅ umgesetzt | Störungen erfassen; `resolved_at` folgt dem Status. |
 | Incidents | `POST /api/incidents/{id}/analyze` | geplant | Störung mit LLM und Runbooks analysieren. |
 | Deployments | `POST /api/platforms/{id}/deployments`, `POST /api/deployments/{id}/plan`, `POST /api/deployments/{id}/approve`, `POST /api/deployments/{id}/apply` | geplant | Änderungen planen und freigeben; handelnder User vorläufig über Header `X-User-Id`. |
-| Agent-Läufe | `GET /api/agent-runs`, `GET /api/agent-runs/{id}` | geplant | Nur lesen, Agenten schreiben selbst. |
+| Agent-Läufe | `GET /api/agent-runs`, `GET /api/agent-runs/{id}` | ✅ umgesetzt | Nur lesen, der Assistant schreibt pro Chat-Austausch einen Lauf. Jeder sieht nur die eigenen Läufe, Admins sehen alle. Fehlertexte werden für Nicht-Admins verborgen. |
 | Dokumente / RAG | `POST /api/documents`, `GET /api/documents`, `POST /api/rag/search` | geplant | Wissensbasis verwalten und durchsuchen. |
-| Assistant | `POST /api/assistant/chat` | geplant | Anfragen in natürlicher Sprache verarbeiten. |
+| Assistant | `POST /api/assistant/chat` | ✅ umgesetzt | Anfragen in natürlicher Sprache. Der Assistent nutzt dabei Lese-Tools für Plattformen und Incidents. |
+| Assistant | `GET /api/assistant/conversations`, `GET /api/assistant/conversations/{id}/messages` | ✅ umgesetzt | Unterhaltungen und Verlauf abrufen. |
+| Assistant | `POST /api/assistant/conversations/{id}/approve` und `.../reject`, `GET .../pending-approval` | 🚧 in Arbeit | Einen vom Assistenten vorgeschlagenen Incident freigeben oder ablehnen. |
 
 CRUD liefert die fachlichen Grundfunktionen. Im späteren Nutzerablauf verwendet der Assistant dieselben Services intern. Ein Chat erzeugt also bei Bedarf selbst den passenden Plattform- oder Deployment-Datensatz.
 
@@ -118,15 +133,26 @@ CRUD liefert die fachlichen Grundfunktionen. Im späteren Nutzerablauf verwendet
 
 | Phase | Ergebnis |
 | --- | --- |
-| 1. Fundament | Datenmodell, FastAPI, PostgreSQL und Platform-CRUD. |
-| 2. Prozessdaten | Deployments, Incidents, Dokumente und Agent-Läufe mit Status und Historie. |
+| 1. Fundament ✅ | Datenmodell, FastAPI, PostgreSQL und Platform-CRUD. |
+| 2. Prozessdaten | Deployments, Incidents, Dokumente und Agent-Läufe mit Status und Historie. Incidents und Agent-Läufe sind umgesetzt. |
 | 3. Wissen | Dokumentaufnahme, Chunking, Embeddings und RAG-Suche mit `pgvector`. |
 | 4. Lese-Tools | Azure- und Databricks-Bestandsaufnahme sowie Monitoring-Abfragen. |
 | 5. Deployment-Planung | Freigegebene Terraform-Module, Validierung, Plan und lesbare Zusammenfassung. |
-| 6. Orchestrierung | Assistant-Workflow mit LLM, Rückfragen und Freigabeprozess. |
+| 6. Orchestrierung | Assistant-Workflow mit LLM, Rückfragen und Freigabeprozess. Teilweise umgesetzt: Chat, Lese-Tools und Laufprotokoll laufen, die Freigabe ist in Arbeit. |
 | 7. Ausführung und Betrieb | Freigegebenes Apply, Verifikation, Incident-Analyse und Observability. |
 
-**Erster Meilenstein (umgesetzt):** Platform-CRUD funktioniert mit FastAPI und PostgreSQL und kann über die automatisch generierte API-Dokumentation unter `/docs` getestet werden. Users und Incidents sind ebenfalls umgesetzt.
+Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde vorgezogen und arbeitet vorerst auf den Daten in der eigenen Datenbank.
+
+**Bisher umgesetzte Schritte** (jeder Schritt ist als OpenSpec-Change unter `openspec/` beschrieben):
+
+| Schritt | Ergebnis | Status |
+| --- | --- | --- |
+| 1 | FastAPI-Fundament: CRUD für Plattformen, Users und Incidents | ✅ |
+| 2 | LangGraph-Assistant mit Postgres-Checkpointer, Chat-Endpunkt und Verlauf | ✅ |
+| 3 | Chat-Oberfläche mit Streamlit und einer Seitenleiste für Unterhaltungen | ✅ |
+| 4 | Lese-Tools: Der Assistent fragt Plattformen und Incidents ab (`add-assistant-read-tools`) | ✅ |
+| 5 | Protokoll der Assistant-Läufe in `agent_runs` mit Lese-API (`add-agent-run-logging`) | ✅ |
+| 6 | Freigabe mit `interrupt()`: Der Assistent schlägt einen Incident vor, ein Mensch gibt ihn frei oder lehnt ihn ab (`add-incident-approval`) | 🚧 in Arbeit |
 
 ### Technische Entscheidungen
 
@@ -134,17 +160,19 @@ CRUD liefert die fachlichen Grundfunktionen. Im späteren Nutzerablauf verwendet
 | --- | --- |
 | API | FastAPI mit Pydantic-Validierung |
 | Datenbank | PostgreSQL 17 mit `pgvector`, SQLAlchemy 2.0 (synchron, psycopg3), Migrationen mit Alembic |
-| LLM | Azure OpenAI |
-| Embeddings | Azure OpenAI `text-embedding-3-small` (1536 Dimensionen), gespeichert in `pgvector` |
+| LLM | OpenAI über `langchain-openai`, das Modell steht in `OPENAI_CHAT_MODEL` (zurzeit `gpt-4.1-mini`). Azure OpenAI ist für den Betrieb vorgesehen. |
+| Embeddings (geplant) | `text-embedding-3-small` (1536 Dimensionen), gespeichert in `pgvector` |
 | Orchestrierung | LangGraph mit Postgres-Checkpoints; Freigaben als Human-in-the-loop-Unterbrechung |
-| Tests | pytest gegen eine eigene Postgres-Datenbank `pea_test`; jeder Test läuft in einer zurückgerollten Transaktion |
+| Tests | pytest gegen eine eigene Postgres-Datenbank `pea_test`. Jeder Test läuft in einer Transaktion, die am Ende zurückgerollt wird. Das LLM wird in den Tests durch ein Fake-Modell ersetzt. |
+| Oberfläche | Streamlit, ruft die API über `httpx` auf |
+| Spezifikation | OpenSpec. Für jeden Schritt gibt es Proposal, Specs, Design und Tasks, abgeschlossene Changes liegen in `openspec/changes/archive/`. |
 
 ## Lokal starten
 
 Voraussetzungen: Python 3.12+, Docker.
 
 ```bash
-cp .env.example .env              # Passwort in POSTGRES_PASSWORD, DATABASE_URL und TEST_DATABASE_URL setzen
+cp .env.example .env              # Passwort setzen, dazu OPENAI_API_KEY und OPENAI_CHAT_MODEL
 docker compose up -d              # PostgreSQL mit pgvector
 pip install -r requirements.txt
 alembic upgrade head              # Tabellen anlegen
@@ -153,6 +181,7 @@ alembic upgrade head              # Tabellen anlegen
 docker exec pea_postgres psql -U pea_app -d pea_db -c "CREATE DATABASE pea_test OWNER pea_app"
 
 uvicorn app.main:app --reload     # API unter http://localhost:8000/docs
+streamlit run ui/chat.py          # Chat-Oberfläche, zweites Terminal, API muss laufen
 pytest                            # Tests
 ```
 
@@ -164,8 +193,14 @@ app/
   config.py            Einstellungen aus .env
   db.py                Engine, Session, Base, get_db()
   models.py            SQLAlchemy-Models
+  llm.py               OpenAI-Chatmodell
+  assistant/           LangGraph-Graph (graph.py) und Tools (tools.py)
+  services/            Fachlogik, die API und Assistant gemeinsam nutzen
   schemas/             Pydantic-Schemas für die API
   routers/             API-Endpunkte (common.py: gemeinsame Helfer)
+ui/chat.py             Streamlit-Chat-Oberfläche
+scripts/               Experimentier-Skripte (LLM, Graph, Gedächtnis)
 migrations/            Alembic-Migrationen
+openspec/              Specs, laufende und archivierte Changes
 tests/                 pytest
 ```

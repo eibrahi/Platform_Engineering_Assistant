@@ -1,5 +1,7 @@
 from langchain_core.tools import tool
+from langgraph.types import interrupt
 
+from app.schemas.assistant import IncidentProposal
 from app.schemas.platform import Environment, PlatformRead
 from app.schemas.incident import IncidentStatus, IncidentSeverity, IncidentRead
 from app.services import platforms as platform_service
@@ -80,4 +82,64 @@ def build_tools(session_factory) -> list:
             )
             return [IncidentRead.model_validate(i).model_dump(mode='json') for i in incidents]
 
-    return [list_platforms, get_platform, list_incidents]
+    @tool
+    def create_incident(
+            platform_id: int,
+            title: str,
+            description: str | None = None,
+            severity: IncidentSeverity = 'medium',
+    ) -> str:
+        """
+        Schlägt vor, einen neuen Incident für eine Plattform anzulegen.
+
+        Benutze dieses Tool nur, wenn der Benutzer ausdrücklich darum bittet, einen
+        Incident anzulegen. Der Incident wird erst angelegt, wenn ein Mensch den
+        Vorschlag freigibt. Die platform_id bekommst du über list_platforms.
+        Das Ergebnis sagt dir, ob der Incident angelegt oder abgelehnt wurde.
+
+        Args:
+            platform_id: Die id der betroffenen Plattform.
+            title: Kurzer Titel, z. B. "Job customer_load schlägt fehl".
+            description: Optional, eine genauere Beschreibung.
+            severity: 'low', 'medium', 'high' oder 'critical'. Standard ist 'medium'.
+        """
+        # Teil 1: nur lesen. Dieser Teil läuft beim Fortsetzen ein zweites Mal,
+        # deshalb darf hier nichts geschrieben werden.
+        with session_factory() as db:
+            platform = platform_service.get_platform(db, platform_id)
+            if platform is None:
+                # Kein Vorschlag für eine Plattform, die es nicht gibt
+                return f'Plattform {platform_id} nicht gefunden'
+            proposal = IncidentProposal(
+                platform_id=platform.id,
+                platform_name=platform.name,
+                title=title,
+                description=description,
+                severity=severity,
+            )
+
+        # Teil 2: anhalten. Beim ersten Durchlauf stoppt der Graph hier, und
+        # invoke() liefert den Vorschlag unter '__interrupt__'.
+        # Beim Fortsetzen mit Command(resume={'approved': ...}) gibt interrupt()
+        # genau diesen Wert zurück.
+        decision = interrupt(proposal.model_dump())
+
+        # Teil 3: erst jetzt schreiben, und nur nach Freigabe
+        if not decision.get('approved'):
+            return 'Vom Benutzer abgelehnt. Es wurde nichts angelegt.'
+
+        with session_factory() as db:
+            incident = incident_service.create_incident(
+                db,
+                platform_id=proposal.platform_id,
+                title=proposal.title,
+                description=proposal.description,
+                severity=proposal.severity,
+            )
+            if incident is None:
+                # Die Plattform wurde gelöscht, während der Vorschlag wartete
+                return f'Plattform {platform_id} nicht gefunden'
+            db.commit()
+            return f'Incident {incident.id} angelegt: {incident.title}'
+
+    return [list_platforms, get_platform, list_incidents, create_incident]
