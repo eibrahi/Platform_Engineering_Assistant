@@ -75,6 +75,23 @@ class FailingModel(GenericFakeChatModel):
         raise RuntimeError('OpenAI nicht erreichbar')
 
 
+class ToolThenFailModel(GenericFakeChatModel):
+    """
+    Liefert zuerst die vorbereiteten Antworten (z. B. den Aufruf von create_incident)
+    und wirft danach eine Exception, z. B. beim Aufruf nach einer Freigabe.
+    """
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, *args, **kwargs):
+        try:
+            return super()._generate(*args, **kwargs)
+        except StopIteration:
+            # Keine vorbereitete Antwort mehr: so tun, als wäre OpenAI weg
+            raise RuntimeError('OpenAI nicht erreichbar')
+
+
 @pytest.fixture
 def failing_client(db_session) -> Iterator[TestClient]:
     """Wie client, aber Server-Exceptions werden zur 500, so wie bei einem echten Client."""
