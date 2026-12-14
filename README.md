@@ -30,8 +30,9 @@
 > - Lese-Tools, mit denen der Assistent Plattformen und Incidents aus der Datenbank abfragt
 > - Ein Protokoll jedes Assistant-Laufs in `agent_runs` mit Lese-API
 > - Eine Chat-Oberfläche mit Streamlit
+> - Freigaben (Human-in-the-loop): Der Assistent schlägt einen Incident vor, und angelegt wird er erst, wenn ein Mensch in der Oberfläche oder per API zustimmt. Technisch läuft das über LangGraph `interrupt()`.
 >
-> **In Arbeit:** Der Assistent soll Incidents vorschlagen können. Angelegt werden sie erst, wenn ein Mensch zustimmt (Human-in-the-loop über LangGraph `interrupt()`).
+> **Als Nächstes:** Archivierung von Schritt 6, danach Tests mit Fake-Modell und RAG.
 >
 > **Noch nicht angebunden:** Azure, Databricks, Terraform, RAG und Langfuse.
 
@@ -114,9 +115,9 @@ Nicht jede Tabelle bekommt volles CRUD: **Stammdaten** werden frei verwaltet, **
 | Deployments | `POST /api/platforms/{id}/deployments`, `POST /api/deployments/{id}/plan`, `POST /api/deployments/{id}/approve`, `POST /api/deployments/{id}/apply` | geplant | Änderungen planen und freigeben; handelnder User vorläufig über Header `X-User-Id`. |
 | Agent-Läufe | `GET /api/agent-runs`, `GET /api/agent-runs/{id}` | ✅ umgesetzt | Nur lesen, der Assistant schreibt pro Chat-Austausch einen Lauf. Jeder sieht nur die eigenen Läufe, Admins sehen alle. Fehlertexte werden für Nicht-Admins verborgen. |
 | Dokumente / RAG | `POST /api/documents`, `GET /api/documents`, `POST /api/rag/search` | geplant | Wissensbasis verwalten und durchsuchen. |
-| Assistant | `POST /api/assistant/chat` | ✅ umgesetzt | Anfragen in natürlicher Sprache. Der Assistent nutzt dabei Lese-Tools für Plattformen und Incidents. |
+| Assistant | `POST /api/assistant/chat` | ✅ umgesetzt | Anfragen in natürlicher Sprache. Der Assistent liest Plattformen und Incidents über Tools. Will er einen Incident anlegen, enthält die Antwort einen Vorschlag in `pending_approval`. Bis zur Entscheidung ist die Unterhaltung gesperrt (409). |
 | Assistant | `GET /api/assistant/conversations`, `GET /api/assistant/conversations/{id}/messages` | ✅ umgesetzt | Unterhaltungen und Verlauf abrufen. |
-| Assistant | `POST /api/assistant/conversations/{id}/approve` und `.../reject`, `GET .../pending-approval` | 🚧 in Arbeit | Einen vom Assistenten vorgeschlagenen Incident freigeben oder ablehnen. |
+| Assistant | `POST /api/assistant/conversations/{id}/approve` und `.../reject`, `GET .../pending-approval` | ✅ umgesetzt | Einen vom Assistenten vorgeschlagenen Incident freigeben oder ablehnen. Freigeben dürfen nur `admin` und `platform_engineer`, ablehnen darf jeder Besitzer der Unterhaltung. |
 
 CRUD liefert die fachlichen Grundfunktionen. Im späteren Nutzerablauf verwendet der Assistant dieselben Services intern. Ein Chat erzeugt also bei Bedarf selbst den passenden Plattform- oder Deployment-Datensatz.
 
@@ -138,7 +139,7 @@ CRUD liefert die fachlichen Grundfunktionen. Im späteren Nutzerablauf verwendet
 | 3. Wissen | Dokumentaufnahme, Chunking, Embeddings und RAG-Suche mit `pgvector`. |
 | 4. Lese-Tools | Azure- und Databricks-Bestandsaufnahme sowie Monitoring-Abfragen. |
 | 5. Deployment-Planung | Freigegebene Terraform-Module, Validierung, Plan und lesbare Zusammenfassung. |
-| 6. Orchestrierung | Assistant-Workflow mit LLM, Rückfragen und Freigabeprozess. Teilweise umgesetzt: Chat, Lese-Tools und Laufprotokoll laufen, die Freigabe ist in Arbeit. |
+| 6. Orchestrierung | Assistant-Workflow mit LLM, Rückfragen und Freigabeprozess. Teilweise umgesetzt: Chat, Lese-Tools, Laufprotokoll und Freigaben für Incidents laufen. Rückfragen und Freigaben für Deployments fehlen noch. |
 | 7. Ausführung und Betrieb | Freigegebenes Apply, Verifikation, Incident-Analyse und Observability. |
 
 Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde vorgezogen und arbeitet vorerst auf den Daten in der eigenen Datenbank.
@@ -152,7 +153,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 | 3 | Chat-Oberfläche mit Streamlit und einer Seitenleiste für Unterhaltungen | ✅ |
 | 4 | Lese-Tools: Der Assistent fragt Plattformen und Incidents ab (`add-assistant-read-tools`) | ✅ |
 | 5 | Protokoll der Assistant-Läufe in `agent_runs` mit Lese-API (`add-agent-run-logging`) | ✅ |
-| 6 | Freigabe mit `interrupt()`: Der Assistent schlägt einen Incident vor, ein Mensch gibt ihn frei oder lehnt ihn ab (`add-incident-approval`) | 🚧 in Arbeit |
+| 6 | Freigabe mit `interrupt()`: Der Assistent schlägt einen Incident vor, ein Mensch gibt ihn frei oder lehnt ihn ab (`add-incident-approval`) | ✅ |
 
 ### Technische Entscheidungen
 
