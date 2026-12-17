@@ -218,6 +218,24 @@ def reject(conversation_id: int, db: DbSession, graph: AssistantGraph, user: Cur
     return _decide(conversation_id, user, approved=False, db=db, graph=graph)
 
 
+def _executed_tool_calls(graph: CompiledStateGraph, conversation_id: int) -> list[dict]:
+    """
+    Die Tool-Aufrufe dieses Austauschs, die vor einem Fehler schon ein Ergebnis hatten.
+
+    Der Checkpointer hat den Zustand bis zum Fehler gespeichert, also auch die
+    ToolMessage eines Tools, das noch lief. build_run_output schneidet nach der
+    letzten HumanMessage; beim Fortsetzen kommt keine dazu, es sind also genau
+    die Aufrufe dieses Austauschs. Ohne Ergebnis wurde ein Aufruf nicht ausgeführt.
+    """
+    try:
+        state = graph.get_state(_thread_config(conversation_id))
+        tool_calls = build_run_output(state.values['messages'])['tool_calls']
+    except Exception:
+        # Der ursprüngliche Fehler ist wichtiger: Ein zweiter darf ihn nicht verdecken
+        return []
+    return [call for call in tool_calls if call['result'] is not None]
+
+
 def _decide(
         conversation_id: int,
         user: User,
@@ -290,7 +308,16 @@ def _decide(
             )
             db.add(failed_run)
         failed_run.status = 'failed'
-        failed_run.output = {'error': {'type': type(exc).__name__, 'message': str(exc)}}
+        failed_run.output = {
+            'error': {'type': type(exc).__name__, 'message': str(exc)},
+            'approval': {
+                'decision': decision,
+                'decided_by': user_id,
+                'decided_at': datetime.now(UTC).isoformat(),
+            },
+            # Was vor dem Fehler schon passiert ist, z. B. ein angelegter Incident
+            'tool_calls': _executed_tool_calls(graph, conversation_id),
+        }
         failed_run.finished_at = datetime.now(UTC)
         db.commit()
         raise  # FastAPI antwortet mit 500

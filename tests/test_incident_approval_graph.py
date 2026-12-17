@@ -6,8 +6,8 @@ from langgraph.types import Command
 from sqlalchemy import func, select
 
 from app.assistant.graph import build_graph
-from app.models import Incident, Platform
-from tests.conftest import FakeToolModel
+from app.models import Incident
+from tests.conftest import FakeToolModel, create_incident_call
 
 # Jeder Test nutzt einen eigenen Thread im InMemorySaver
 CONFIG = {'configurable': {'thread_id': 'test-approval'}}
@@ -15,13 +15,6 @@ CONFIG = {'configurable': {'thread_id': 'test-approval'}}
 
 def count_incidents(db_session) -> int:
     return db_session.scalar(select(func.count()).select_from(Incident))
-
-
-def make_platform(db_session) -> Platform:
-    platform = Platform(name='DBTX_Prod', environment='prod')
-    db_session.add(platform)
-    db_session.flush()
-    return platform
 
 
 def make_graph(db_session, *answers):
@@ -39,68 +32,13 @@ def make_graph(db_session, *answers):
 
 
 def create_call(platform_id: int) -> AIMessage:
-    """Die Modellantwort, die das Tool create_incident anfordert."""
-    return AIMessage(content='', tool_calls=[{
-        'name': 'create_incident',
-        'args': {'platform_id': platform_id, 'title': 'Job customer_load schlägt fehl',
-                 'severity': 'high'},
-        'id': 'call_1',
-    }])
+    """Wie create_incident_call aus conftest, hier immer mit severity 'high'."""
+    return create_incident_call(platform_id, severity='high')
 
 
-from contextlib import nullcontext
-
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import Command
-from sqlalchemy import func, select
-
-from app.assistant.graph import build_graph
-from app.models import Incident, Platform
-from tests.conftest import FakeToolModel
-
-# Jeder Test nutzt einen eigenen Thread im InMemorySaver
-CONFIG = {'configurable': {'thread_id': 'test-approval'}}
-
-
-def count_incidents(db_session) -> int:
-    return db_session.scalar(select(func.count()).select_from(Incident))
-
-
-def make_platform(db_session) -> Platform:
-    platform = Platform(name='DBTX_Prod', environment='prod')
-    db_session.add(platform)
-    db_session.flush()
-    return platform
-
-
-def make_graph(db_session, *answers):
-    """
-    Graph mit Fake-Modell und InMemorySaver.
-    Ohne Checkpointer kann interrupt() nicht anhalten, denn der Graph muss
-    seinen Zustand bis zum Fortsetzen irgendwo speichern.
-    """
-    model = FakeToolModel(messages=iter(answers))
-    return build_graph(
-        checkpointer=InMemorySaver(),
-        model=model,
-        session_factory=lambda: nullcontext(db_session),
-    )
-
-
-def create_call(platform_id: int) -> AIMessage:
-    """Die Modellantwort, die das Tool create_incident anfordert."""
-    return AIMessage(content='', tool_calls=[{
-        'name': 'create_incident',
-        'args': {'platform_id': platform_id, 'title': 'Job customer_load schlägt fehl',
-                 'severity': 'high'},
-        'id': 'call_1',
-    }])
-
-
-def test_proposal_waits_for_approval(db_session):
+def test_proposal_waits_for_approval(db_session, make_platform):
     # 1. Vorbereiten
-    platform = make_platform(db_session)
+    platform = make_platform()
     before = count_incidents(db_session)
     graph = make_graph(db_session, create_call(platform.id))
 
@@ -138,9 +76,9 @@ def test_unknown_platform_no_interrupt(db_session):
     assert result['messages'][-1].content == 'Die Plattform gibt es nicht.'
 
 
-def test_approve_creates_exactly_one_incident(db_session):
+def test_approve_creates_exactly_one_incident(db_session, make_platform):
     # 1. Vorbereiten: anhalten lassen
-    platform = make_platform(db_session)
+    platform = make_platform()
     before = count_incidents(db_session)
     graph = make_graph(
         db_session,
@@ -166,9 +104,9 @@ def test_approve_creates_exactly_one_incident(db_session):
     assert result['messages'][-1].content == 'Der Incident ist angelegt.'
 
 
-def test_reject_creates_nothing(db_session):
+def test_reject_creates_nothing(db_session, make_platform):
     # 1. Vorbereiten
-    platform = make_platform(db_session)
+    platform = make_platform()
     before = count_incidents(db_session)
     graph = make_graph(
         db_session,
