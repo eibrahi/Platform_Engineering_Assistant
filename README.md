@@ -32,10 +32,11 @@
 > - Eine Chat-Oberfläche mit Streamlit
 > - Freigaben (Human-in-the-loop): Der Assistent schlägt einen Incident vor, und angelegt wird er erst, wenn ein Mensch in der Oberfläche oder per API zustimmt. Technisch läuft das über LangGraph `interrupt()`.
 > - Gehärtete Tests: Ein Vorschlag übersteht einen Neustart (geprüft mit dem echten Postgres-Checkpointer), Live-Tests gegen OpenAI laufen getrennt mit `pytest -m live`, und ein Fehler nach der Freigabe wird vollständig protokolliert. Bei mehrdeutigen Plattformnamen fragt der Assistent nach.
+> - Grundlage für RAG: Dateien aus öffentlichen GitHub-Repos (zum Start das AVM-Modul für Databricks-Workspaces und `databricks/bundle-examples`) werden zerlegt, mit `text-embedding-3-small` eingebettet und in `pgvector` gespeichert. Unveränderte Dateien werden übersprungen, ein Probelauf zeigt vorher die Kosten. Ansehen lassen sie sich über `GET /api/documents`.
 >
-> **Als Nächstes:** RAG mit Runbooks und alten Incidents.
+> **Als Nächstes:** RAG-Suche und ein Tool, mit dem der Assistent das eingelesene Wissen mit Quellenangabe nutzt. Danach Runbooks und alte Incidents.
 >
-> **Noch nicht angebunden:** Azure, Databricks, Terraform, RAG und Langfuse.
+> **Noch nicht angebunden:** Azure, Databricks, Terraform und Langfuse.
 
 ## Welches Problem löst das Projekt?
 
@@ -62,7 +63,7 @@ flowchart TD
 | Komponente | Aufgabe |
 | --- | --- |
 | **FastAPI** | Stellt fachliche API-Endpunkte und später die Schnittstelle zum Assistant bereit. |
-| **PostgreSQL** | Speichert Plattformen, Deployments, Incidents, Nutzerinteraktionen und Prozessstatus. `pgvector` ist für die spätere Dokumentensuche vorgesehen. |
+| **PostgreSQL** | Speichert Plattformen, Deployments, Incidents, Nutzerinteraktionen und Prozessstatus. `pgvector` speichert die Embeddings der eingelesenen Dokumente. |
 | **LLM** | Interpretiert Nutzeranfragen, strukturiert Anforderungen und formuliert Ergebnisse. Es erhält nur die für den Schritt nötigen Daten. |
 | **RAG** | Sucht passende Passagen aus Architekturstandards, Terraform-Dokumentation und Incident-Runbooks und liefert Quellenkontext. |
 | **LangGraph** | Steuert die Schritte, Verzweigungen und Freigabepunkte des Workflows. |
@@ -75,7 +76,7 @@ flowchart TD
 
 Die relationale Datenbank beantwortet Fragen wie „Welche Plattform existiert?“ und „Welches Deployment ist fehlgeschlagen?“. Die RAG-Suche beantwortet Fragen wie „Welcher Standard gilt für PROD?“ oder „Was empfiehlt das Runbook bei diesem Fehler?“. Für den aktuellen Zustand in Azure und Databricks fragt der Assistant die jeweiligen Systeme ab, gespeicherte Daten können veraltet sein.
 
-Kernobjekte sind `users`, `platforms`, `deployments`, `incidents`, `documents`, `agent_runs`, `conversations` und `messages`. Alle haben schon eine Tabelle. Per API und Assistant genutzt werden bisher `users`, `platforms`, `incidents`, `agent_runs` und `conversations`. Den eigentlichen Chat-Verlauf speichert der LangGraph-Checkpointer in Postgres, jede Unterhaltung als eigenen Thread. Ein Deployment speichert unter anderem Status, zugehörige Plattform, Planreferenz, Freigabe und Ergebnis. Es wird im regulären Assistant-Workflow intern angelegt, der Nutzer muss keine Folge von CRUD-Endpunkten selbst bedienen.
+Kernobjekte sind `users`, `platforms`, `deployments`, `incidents`, `documents`, `agent_runs`, `conversations` und `messages`. Alle haben schon eine Tabelle. Per API und Assistant genutzt werden bisher `users`, `platforms`, `incidents`, `agent_runs`, `conversations` und `documents`. Die Stücke der Dokumente mit ihren Embeddings stehen in `document_chunks`. Den eigentlichen Chat-Verlauf speichert der LangGraph-Checkpointer in Postgres, jede Unterhaltung als eigenen Thread. Ein Deployment speichert unter anderem Status, zugehörige Plattform, Planreferenz, Freigabe und Ergebnis. Es wird im regulären Assistant-Workflow intern angelegt, der Nutzer muss keine Folge von CRUD-Endpunkten selbst bedienen.
 
 ## Geplanter Ablauf: Plattform bereitstellen
 
@@ -115,7 +116,8 @@ Nicht jede Tabelle bekommt volles CRUD: **Stammdaten** werden frei verwaltet, **
 | Incidents | `POST /api/incidents/{id}/analyze` | geplant | Störung mit LLM und Runbooks analysieren. |
 | Deployments | `POST /api/platforms/{id}/deployments`, `POST /api/deployments/{id}/plan`, `POST /api/deployments/{id}/approve`, `POST /api/deployments/{id}/apply` | geplant | Änderungen planen und freigeben; handelnder User vorläufig über Header `X-User-Id`. |
 | Agent-Läufe | `GET /api/agent-runs`, `GET /api/agent-runs/{id}` | ✅ umgesetzt | Nur lesen, der Assistant schreibt pro Chat-Austausch einen Lauf. Jeder sieht nur die eigenen Läufe, Admins sehen alle. Fehlertexte werden für Nicht-Admins verborgen. |
-| Dokumente / RAG | `POST /api/documents`, `GET /api/documents`, `POST /api/rag/search` | geplant | Wissensbasis verwalten und durchsuchen. |
+| Dokumente | `GET /api/documents` (Filter `source`, `document_type`), `GET /api/documents/{id}` | ✅ umgesetzt | Eingelesene Dokumente ansehen, mit Zahl bzw. Liste ihrer Stücke, ohne Embeddings. Eingelesen wird nur über `scripts/ingest_repos.py`, ein `POST` gibt es nicht. |
+| RAG | `POST /api/rag/search` bzw. Tool `search_knowledge` | geplant | Wissensbasis durchsuchen, mit Quellenangabe. |
 | Assistant | `POST /api/assistant/chat` | ✅ umgesetzt | Anfragen in natürlicher Sprache. Der Assistent liest Plattformen und Incidents über Tools. Will er einen Incident anlegen, enthält die Antwort einen Vorschlag in `pending_approval`. Bis zur Entscheidung ist die Unterhaltung gesperrt (409). |
 | Assistant | `GET /api/assistant/conversations`, `GET /api/assistant/conversations/{id}/messages` | ✅ umgesetzt | Unterhaltungen und Verlauf abrufen. |
 | Assistant | `POST /api/assistant/conversations/{id}/approve` und `.../reject`, `GET .../pending-approval` | ✅ umgesetzt | Einen vom Assistenten vorgeschlagenen Incident freigeben oder ablehnen. Freigeben dürfen nur `admin` und `platform_engineer`, ablehnen darf jeder Besitzer der Unterhaltung. |
@@ -137,7 +139,7 @@ CRUD liefert die fachlichen Grundfunktionen. Im späteren Nutzerablauf verwendet
 | --- | --- |
 | 1. Fundament ✅ | Datenmodell, FastAPI, PostgreSQL und Platform-CRUD. |
 | 2. Prozessdaten | Deployments, Incidents, Dokumente und Agent-Läufe mit Status und Historie. Incidents und Agent-Läufe sind umgesetzt. |
-| 3. Wissen | Dokumentaufnahme, Chunking, Embeddings und RAG-Suche mit `pgvector`. |
+| 3. Wissen | Dokumentaufnahme, Chunking, Embeddings und RAG-Suche mit `pgvector`. Aufnahme, Chunking und Embeddings sind umgesetzt, die Suche fehlt noch. |
 | 4. Lese-Tools | Azure- und Databricks-Bestandsaufnahme sowie Monitoring-Abfragen. |
 | 5. Deployment-Planung | Freigegebene Terraform-Module, Validierung, Plan und lesbare Zusammenfassung. |
 | 6. Orchestrierung | Assistant-Workflow mit LLM, Rückfragen und Freigabeprozess. Teilweise umgesetzt: Chat, Lese-Tools, Laufprotokoll und Freigaben für Incidents laufen. Rückfragen und Freigaben für Deployments fehlen noch. |
@@ -156,6 +158,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 | 5 | Protokoll der Assistant-Läufe in `agent_runs` mit Lese-API (`add-agent-run-logging`) | ✅ |
 | 6 | Freigabe mit `interrupt()`: Der Assistent schlägt einen Incident vor, ein Mensch gibt ihn frei oder lehnt ihn ab (`add-incident-approval`) | ✅ |
 | 7 | Tests härten: Neustart mit Postgres-Checkpointer, Live-Tests gegen OpenAI, gemeinsame Fixtures, Fehler nach der Freigabe im Protokoll und in der Oberfläche (`add-assistant-test-hardening`) | ✅ |
+| 8 | RAG-Grundlage (Phase 4a): Repos einlesen, Chunking für Markdown, Terraform und YAML, Embeddings in `document_chunks`, Probelauf mit Kosten, Lese-API (`add-document-store`) | ✅ |
 
 ### Technische Entscheidungen
 
@@ -164,7 +167,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 | API | FastAPI mit Pydantic-Validierung |
 | Datenbank | PostgreSQL 17 mit `pgvector`, SQLAlchemy 2.0 (synchron, psycopg3), Migrationen mit Alembic |
 | LLM | OpenAI über `langchain-openai`, das Modell steht in `OPENAI_CHAT_MODEL` (zurzeit `gpt-4.1-mini`). Azure OpenAI ist für den Betrieb vorgesehen. |
-| Embeddings (geplant) | `text-embedding-3-small` (1536 Dimensionen), gespeichert in `pgvector` |
+| Embeddings | `text-embedding-3-small` (1536 Dimensionen), gespeichert in `pgvector`. Das Modell steht in `OPENAI_EMBEDDING_MODEL` (mit Standardwert). In den Tests ersetzt ein Fake-Embedding das echte Modell. |
 | Orchestrierung | LangGraph mit Postgres-Checkpoints; Freigaben als Human-in-the-loop-Unterbrechung |
 | Tests | pytest gegen eine eigene Postgres-Datenbank `pea_test`. Jeder Test läuft in einer Transaktion, die am Ende zurückgerollt wird. Das LLM wird in den Tests durch ein Fake-Modell ersetzt. Live-Tests gegen das echte Modell sind mit dem Marker `live` markiert und laufen nur mit `pytest -m live`. |
 | Oberfläche | Streamlit, ruft die API über `httpx` auf |
@@ -172,7 +175,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 
 ## Lokal starten
 
-Voraussetzungen: Python 3.12+, Docker.
+Voraussetzungen: Python 3.13+ (für `PurePosixPath.full_match`), Docker, Git.
 
 ```bash
 cp .env.example .env              # Passwort setzen, dazu OPENAI_API_KEY und OPENAI_CHAT_MODEL
@@ -190,6 +193,21 @@ pytest -m live                    # nur Live-Tests gegen OpenAI (kostet Geld, br
 pytest --cov=app --cov=ui --cov-report=term-missing   # mit Testabdeckung
 ```
 
+### Wissen einlesen
+
+Welche Repos mit welchen Dateien eingelesen werden, steht in `knowledge/sources.yaml`. Aktiv sind zum Start zwei kleine Repos, die übrigen stehen mit `enabled: false` darin. Die Repos klont man selbst in einen Ordner **außerhalb** des Projekts; die App braucht weder Netz zu GitHub noch ein Token.
+
+```bash
+git clone --depth 1 https://github.com/Azure/terraform-azurerm-avm-res-databricks-workspace ~/repos-knowledge/terraform-azurerm-avm-res-databricks-workspace
+git clone --depth 1 https://github.com/databricks/bundle-examples ~/repos-knowledge/bundle-examples
+
+python scripts/ingest_repos.py --repos-dir ~/repos-knowledge --dry-run   # Dateien, Stücke, Token, geschätzte Kosten; ohne API-Key, speichert nichts
+python scripts/ingest_repos.py --repos-dir ~/repos-knowledge             # einlesen (braucht OPENAI_API_KEY)
+python scripts/ingest_repos.py --repos-dir ~/repos-knowledge --only databricks/bundle-examples
+```
+
+Ein zweiter Lauf ohne Änderung im Repo kostet nichts: Jede Datei hat einen SHA-256-Hash, unveränderte Dateien werden übersprungen, geänderte ersetzt und gelöschte entfernt. Fehlt ein Klon, gibt es eine Warnung, und seine Dokumente bleiben erhalten. Die beiden Start-Repos haben zusammen rund 100.000 Token, das Einlesen kostet etwa 0,2 Cent.
+
 ### Projektstruktur
 
 ```
@@ -198,13 +216,14 @@ app/
   config.py            Einstellungen aus .env
   db.py                Engine, Session, Base, get_db()
   models.py            SQLAlchemy-Models
-  llm.py               OpenAI-Chatmodell
+  llm.py               OpenAI-Chatmodell und Embedding-Modell
   assistant/           LangGraph-Graph (graph.py) und Tools (tools.py)
   services/            Fachlogik, die API und Assistant gemeinsam nutzen
   schemas/             Pydantic-Schemas für die API
   routers/             API-Endpunkte (common.py: gemeinsame Helfer)
 ui/chat.py             Streamlit-Chat-Oberfläche
-scripts/               Experimentier-Skripte (LLM, Graph, Gedächtnis)
+scripts/               ingest_repos.py (Wissen einlesen) und Experimentier-Skripte
+knowledge/sources.yaml Repos und Muster für die Wissensbasis
 migrations/            Alembic-Migrationen
 openspec/              Specs, laufende und archivierte Changes
 tests/                 pytest

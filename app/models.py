@@ -1,11 +1,15 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func, true
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
+
+# Länge eines Vektors von text-embedding-3-small
+EMBEDDING_DIMENSIONS = 1536
 
 # Erlaubte Werte (werden in den Pydantic-Schemas validiert)
 USER_ROLES = ('admin', 'platform_engineer', 'viewer')
@@ -94,16 +98,52 @@ class Incident(Base):
 
 
 class Document(Base):
+    """Eine Datei aus einer Wissensquelle (z. B. ein GitHub-Repo); später auch Runbooks."""
     __tablename__ = 'documents'
+    # Eine Datei gibt es pro Quelle nur einmal; Name selbst vergeben, sonst None in der Migration
+    __table_args__ = (UniqueConstraint('source', 'path', name='documents_source_path_key'),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(255))
-    source: Mapped[str] = mapped_column(String(100))
+    source: Mapped[str] = mapped_column(String(200))  # Repo, z. B. 'databricks/bundle-examples'
+    path: Mapped[str] = mapped_column(String(500))  # Pfad im Repo, z. B. 'examples/main.tf'
     document_type: Mapped[str] = mapped_column(String(50))
-    version: Mapped[str | None] = mapped_column(String(50))
+    version: Mapped[str | None] = mapped_column(String(50))  # Commit-Hash des Klons
     content: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))  # SHA-256: erkennt geänderte Dateien
     created_at: Mapped[datetime] = created_at_column()
-    # Später mit pgvector: Chunks mit embedding = Vector(1536) in eigener Tabelle
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    # delete-orphan: Stücke, die aus der Liste fliegen, werden gelöscht (Ersetzen in 4.2).
+    # passive_deletes: Beim Löschen des Dokuments erledigt das ON DELETE CASCADE der DB.
+    chunks: Mapped[list['DocumentChunk']] = relationship(
+        back_populates='document',
+        cascade='all, delete-orphan',
+        passive_deletes=True,
+        order_by='DocumentChunk.chunk_index',
+    )
+
+
+class DocumentChunk(Base):
+    """Ein Stück eines Dokuments mit seinem Embedding."""
+    __tablename__ = 'document_chunks'
+    __table_args__ = (
+        UniqueConstraint('document_id', 'chunk_index',
+                         name='document_chunks_document_id_chunk_index_key'),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey('documents.id', ondelete='CASCADE'))
+    chunk_index: Mapped[int]  # Reihenfolge im Dokument, ab 0
+    content: Mapped[str] = mapped_column(Text)
+    token_count: Mapped[int]
+    # Nicht 'metadata': der Name ist in SQLAlchemy reserviert (Base.metadata)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+
+    document: Mapped['Document'] = relationship(back_populates='chunks')
 
 
 class AgentRun(Base):

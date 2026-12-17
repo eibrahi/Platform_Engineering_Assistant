@@ -1,0 +1,87 @@
+# Wissensquellen für RAG (Phase 4). Eingelesen mit:
+#   python scripts/ingest_repos.py --repos-dir <Ordner mit den Klonen> --dry-run
+#
+# Pro Repo:
+#   name           Quelle in der Datenbank (documents.source), Name auf GitHub
+#   dir            Ordner des Klons, relativ zu --repos-dir
+#   document_type  Art des Wissens; dient später in der Suche als Filter
+#   enabled        nur true wird eingelesen (kostet Embeddings)
+#   include        Muster für Pfade relativ zum Repo, '/' als Trenner;
+#                  '*' bleibt in einem Ordner, '**/' geht beliebig tief (auch 0 Ordner)
+#   exclude        optional; .git/** und **/node_modules/** gelten immer
+#
+# Vor dem Einschalten eines Repos immer zuerst den Probelauf ansehen
+# (Zahl der Dateien, Token, geschätzte Kosten).
+
+repos:
+  # --- aktiv: zwei kleine Repos zum Start ----------------------------------
+
+  - name: Azure/terraform-azurerm-avm-res-databricks-workspace
+    dir: terraform-azurerm-avm-res-databricks-workspace
+    document_type: terraform_module
+    enabled: true
+    include: ["*.tf", "README.md", "examples/**/*.tf", "examples/**/*.md"]
+    # Vorlagen für terraform-docs: ihr Inhalt steht schon in der erzeugten README.md
+    exclude: ["**/_header.md", "**/_footer.md"]
+
+  - name: databricks/bundle-examples
+    dir: bundle-examples
+    document_type: bundle_example
+    enabled: true
+    include: ["**/databricks.yml", "**/resources/*.yml", "**/README.md"]
+
+  # --- abgeschaltet: erst nach 4b und nach einem Probelauf -----------------
+
+  # Doku der Ressourcen, nicht der Go-Code
+  - name: databricks/terraform-provider-databricks
+    dir: terraform-provider-databricks
+    document_type: terraform_provider_docs
+    enabled: false
+    include: ["docs/resources/*.md", "docs/data-sources/*.md", "docs/guides/*.md"]
+
+  - name: databricks/terraform-databricks-examples
+    dir: terraform-databricks-examples
+    document_type: terraform_example
+    enabled: false
+    include: ["README.md", "examples/**/*.tf", "examples/**/*.md", "modules/**/*.tf", "modules/**/*.md"]
+
+  # Gab es bei der Planung (Dezember 2026) noch nicht; Name prüfen, sobald es erscheint
+  - name: Azure/terraform-azurerm-avm-res-databricks-accessconnector
+    dir: terraform-azurerm-avm-res-databricks-accessconnector
+    document_type: terraform_module
+    enabled: false
+    include: ["*.tf", "README.md", "examples/**/*.tf", "examples/**/*.md"]
+    exclude: ["**/_header.md", "**/_footer.md"]
+
+  # Index und Regeln der Azure Verified Modules; Muster nach dem Klonen per Probelauf prüfen
+  - name: Azure/Azure-Verified-Modules
+    dir: Azure-Verified-Modules
+    document_type: avm_docs
+    enabled: false
+    include: ["docs/content/**/*.md"]
+
+  # Sehr groß: nur die Doku der Databricks-Ressourcen, kein Go-Code
+  - name: hashicorp/terraform-provider-azurerm
+    dir: terraform-provider-azurerm
+    document_type: terraform_provider_docs
+    enabled: false
+    include: ["website/docs/r/databricks_*.html.markdown", "website/docs/d/databricks_*.html.markdown"]
+
+  # Databricks CLI: Doku zu Bundles; Muster nach dem Klonen per Probelauf prüfen
+  - name: databricks/cli
+    dir: cli
+    document_type: cli_docs
+    enabled: false
+    include: ["README.md", "docs/**/*.md", "bundle/**/*.md"]
+
+  - name: databricks-solutions/databricks-dab-examples
+    dir: databricks-dab-examples
+    document_type: bundle_example
+    enabled: false
+    include: ["**/databricks.yml", "**/resources/*.yml", "**/README.md"]
+
+  - name: databricks/mlops-stacks
+    dir: mlops-stacks
+    document_type: mlops_stack
+    enabled: false
+    include: ["**/*.md"]
