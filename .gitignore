@@ -27,3 +27,7 @@ build/
 
 # Lokale Tool-Konfiguration
 .mcp.json
+
+# Testabdeckung
+.coverage
+htmlcov/

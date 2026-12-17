@@ -31,8 +31,9 @@
 > - Ein Protokoll jedes Assistant-Laufs in `agent_runs` mit Lese-API
 > - Eine Chat-Oberfläche mit Streamlit
 > - Freigaben (Human-in-the-loop): Der Assistent schlägt einen Incident vor, und angelegt wird er erst, wenn ein Mensch in der Oberfläche oder per API zustimmt. Technisch läuft das über LangGraph `interrupt()`.
+> - Gehärtete Tests: Ein Vorschlag übersteht einen Neustart (geprüft mit dem echten Postgres-Checkpointer), Live-Tests gegen OpenAI laufen getrennt mit `pytest -m live`, und ein Fehler nach der Freigabe wird vollständig protokolliert. Bei mehrdeutigen Plattformnamen fragt der Assistent nach.
 >
-> **Als Nächstes:** Archivierung von Schritt 6, danach Tests mit Fake-Modell und RAG.
+> **Als Nächstes:** RAG mit Runbooks und alten Incidents.
 >
 > **Noch nicht angebunden:** Azure, Databricks, Terraform, RAG und Langfuse.
 
@@ -154,6 +155,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 | 4 | Lese-Tools: Der Assistent fragt Plattformen und Incidents ab (`add-assistant-read-tools`) | ✅ |
 | 5 | Protokoll der Assistant-Läufe in `agent_runs` mit Lese-API (`add-agent-run-logging`) | ✅ |
 | 6 | Freigabe mit `interrupt()`: Der Assistent schlägt einen Incident vor, ein Mensch gibt ihn frei oder lehnt ihn ab (`add-incident-approval`) | ✅ |
+| 7 | Tests härten: Neustart mit Postgres-Checkpointer, Live-Tests gegen OpenAI, gemeinsame Fixtures, Fehler nach der Freigabe im Protokoll und in der Oberfläche (`add-assistant-test-hardening`) | ✅ |
 
 ### Technische Entscheidungen
 
@@ -164,7 +166,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 | LLM | OpenAI über `langchain-openai`, das Modell steht in `OPENAI_CHAT_MODEL` (zurzeit `gpt-4.1-mini`). Azure OpenAI ist für den Betrieb vorgesehen. |
 | Embeddings (geplant) | `text-embedding-3-small` (1536 Dimensionen), gespeichert in `pgvector` |
 | Orchestrierung | LangGraph mit Postgres-Checkpoints; Freigaben als Human-in-the-loop-Unterbrechung |
-| Tests | pytest gegen eine eigene Postgres-Datenbank `pea_test`. Jeder Test läuft in einer Transaktion, die am Ende zurückgerollt wird. Das LLM wird in den Tests durch ein Fake-Modell ersetzt. |
+| Tests | pytest gegen eine eigene Postgres-Datenbank `pea_test`. Jeder Test läuft in einer Transaktion, die am Ende zurückgerollt wird. Das LLM wird in den Tests durch ein Fake-Modell ersetzt. Live-Tests gegen das echte Modell sind mit dem Marker `live` markiert und laufen nur mit `pytest -m live`. |
 | Oberfläche | Streamlit, ruft die API über `httpx` auf |
 | Spezifikation | OpenSpec. Für jeden Schritt gibt es Proposal, Specs, Design und Tasks, abgeschlossene Changes liegen in `openspec/changes/archive/`. |
 
@@ -183,7 +185,9 @@ docker exec pea_postgres psql -U pea_app -d pea_db -c "CREATE DATABASE pea_test 
 
 uvicorn app.main:app --reload     # API unter http://localhost:8000/docs
 streamlit run ui/chat.py          # Chat-Oberfläche, zweites Terminal, API muss laufen
-pytest                            # Tests
+pytest                            # Tests (Live-Tests werden übersprungen)
+pytest -m live                    # nur Live-Tests gegen OpenAI (kostet Geld, braucht OPENAI_API_KEY)
+pytest --cov=app --cov=ui --cov-report=term-missing   # mit Testabdeckung
 ```
 
 ### Projektstruktur

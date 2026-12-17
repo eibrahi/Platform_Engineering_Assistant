@@ -26,7 +26,8 @@ def decide(action: str) -> None:
     Bei Erfolg kommt die Antwort des Assistenten in den Verlauf, und die Seite
     wird neu aufgebaut: ohne Knöpfe, mit freiem Eingabefeld. Lehnt die API ab
     (403 keine Berechtigung, 409 nichts wartet), zeigen wir ihre Meldung, und
-    die Knöpfe bleiben stehen.
+    die Knöpfe bleiben stehen. Bei einem Serverfehler (5xx) fragen wir nach,
+    ob der Vorschlag noch wartet, siehe _handle_server_error.
     """
     with st.spinner('Wird ausgeführt …'):
         response = httpx.post(
@@ -37,11 +38,35 @@ def decide(action: str) -> None:
     if response.status_code in (403, 409):
         st.error(response.json()['detail'])
         return
+    if response.status_code >= 500:
+        _handle_server_error()
+        return
     response.raise_for_status()
     data = response.json()
     st.session_state.messages.append({'role': 'assistant', 'content': data['answer']})
     # Schlägt der Assistent gleich wieder etwas vor, bleiben die Knöpfe
     st.session_state.pending = data['pending_approval']
+    st.rerun()
+
+
+def _handle_server_error() -> None:
+    """
+    Die Entscheidung ist mit 5xx gescheitert. Ob sie trotzdem ausgeführt wurde,
+    weiß nur die API: Wartet der Vorschlag noch, war es vor dem Tool. Wartet
+    nichts mehr, lief das Tool schon, und erst die Antwort des Assistenten fehlt.
+    """
+    pending = api_get(f'/conversations/{st.session_state.conversation_id}/pending-approval')
+    if pending is not None:
+        # Nichts ist passiert: Meldung zeigen, die Knöpfe bleiben (kein rerun)
+        st.error('Fehler bei der Entscheidung. Bitte erneut versuchen.')
+        return
+    # Ausgeführt, aber ohne Antwort: Knöpfe weg, Eingabefeld frei.
+    # Die Meldung geht über session_state, denn st.rerun() verwirft alles,
+    # was in diesem Durchlauf schon angezeigt wurde.
+    st.session_state.notice = (
+        'Die Entscheidung wurde ausgeführt, aber der Assistent konnte nicht antworten.'
+    )
+    st.session_state.pending = None
     st.rerun()
 
 
@@ -84,6 +109,10 @@ with st.sidebar:
 for message in st.session_state.messages:
     with st.chat_message(message['role']):
         st.markdown(message['content'])
+
+# Hinweis aus dem letzten Durchlauf einmal zeigen; pop() löscht ihn dabei
+if notice := st.session_state.pop('notice', None):
+    st.warning(notice)
 
 # 3. Wartet ein Vorschlag? Dann Knöpfe unter dem Verlauf
 if st.session_state.pending is not None:

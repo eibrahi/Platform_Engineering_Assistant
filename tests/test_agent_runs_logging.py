@@ -1,30 +1,16 @@
 """Tests für das Protokollieren der Läufe im Chat-Endpunkt (Erfolg und Fehler)."""
-from contextlib import nullcontext
-
 from langchain_core.messages import AIMessage
-from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
 
-from app.assistant.graph import build_graph
-from app.main import app
-from app.models import AgentRun, Conversation, Incident, Message, Platform
-from app.routers.assistant import get_graph
-from tests.conftest import FailingModel, FakeToolModel
+from app.models import AgentRun, Conversation, Incident, Message
+from tests.conftest import FailingModel
 
 
-def _create_user(client, email):
-    """Legt einen User über die API an und liefert die Header für den Chat."""
-    user = client.post('/api/users', json={'name': 'Test', 'email': email}).json()
-    return user['id'], {'X-User-Id': str(user['id'])}
-
-
-def test_successful_exchange_creates_one_run(client, db_session):
+def test_successful_exchange_creates_one_run(client, db_session, make_user, install_graph):
     """Szenario „Erfolgreicher Austausch“: genau ein Lauf mit allen Feldern."""
-    # Arrange: Graph ohne Checkpointer, das Modell antwortet ohne Tool
-    user_id, headers = _create_user(client, 'run@example.com')
-    model = FakeToolModel(messages=iter([AIMessage(content='Hallo!')]))
-    graph = build_graph(model=model, session_factory=lambda: nullcontext(db_session))
-    app.dependency_overrides[get_graph] = lambda: graph
+    # Arrange: Das Modell antwortet ohne Tool
+    user_id, headers = make_user()
+    install_graph(AIMessage(content='Hallo!'))
 
     # Act
     response = client.post('/api/assistant/chat', json={'message': 'Hi'}, headers=headers)
@@ -45,21 +31,14 @@ def test_successful_exchange_creates_one_run(client, db_session):
     assert run.finished_at > run.started_at
 
 
-def test_two_questions_create_two_runs_in_same_conversation(client, db_session):
+def test_two_questions_create_two_runs_in_same_conversation(
+        client, db_session, make_user, install_graph,
+):
     """Szenario „Mehrere Fragen“: zwei Läufe mit derselben conversation_id."""
-    # Arrange: InMemorySaver, damit die zweite Frage den ersten Austausch im State hat,
-    # so wie im echten Betrieb mit PostgresSaver
-    _, headers = _create_user(client, 'runs@example.com')
-    model = FakeToolModel(messages=iter([
-        AIMessage(content='Antwort 1'),
-        AIMessage(content='Antwort 2'),
-    ]))
-    graph = build_graph(
-        checkpointer=InMemorySaver(),
-        model=model,
-        session_factory=lambda: nullcontext(db_session),
-    )
-    app.dependency_overrides[get_graph] = lambda: graph
+    # Arrange: install_graph nutzt einen InMemorySaver, damit die zweite Frage den
+    # ersten Austausch im State hat, so wie im echten Betrieb mit PostgresSaver
+    _, headers = make_user()
+    install_graph(AIMessage(content='Antwort 1'), AIMessage(content='Antwort 2'))
 
     # Act: zweite Frage in derselben Unterhaltung
     first = client.post('/api/assistant/chat', json={'message': 'Frage 1'}, headers=headers)
@@ -79,18 +58,6 @@ def test_two_questions_create_two_runs_in_same_conversation(client, db_session):
     assert [r.output['answer'] for r in runs] == ['Antwort 1', 'Antwort 2']
 
 
-def _use_failing_graph(db_session):
-    """Ersetzt den Graphen durch einen, dessen Modell sofort eine Exception wirft."""
-    graph = build_graph(
-        # Checkpointer nötig: Bei bestehender Unterhaltung fragt chat zuerst mit
-        # get_state() nach einem wartenden Vorschlag, und das geht nur mit Checkpointer.
-        checkpointer=InMemorySaver(),
-        model=FailingModel(messages=iter([])),  # messages ist Pflicht, wird aber nie gelesen
-        session_factory=lambda: nullcontext(db_session),
-    )
-    app.dependency_overrides[get_graph] = lambda: graph
-
-
 def _existing_conversation(db_session, user_id):
     """Legt eine Unterhaltung mit einem früheren Austausch an und schreibt sie fest."""
     conversation = Conversation(user_id=user_id)
@@ -104,11 +71,13 @@ def _existing_conversation(db_session, user_id):
     return conversation.id
 
 
-def test_model_error_creates_failed_run(failing_client, db_session):
+def test_model_error_creates_failed_run(failing_client, db_session, make_user, install_graph):
     """Szenario „Modell wirft einen Fehler“: 500 und ein Lauf mit status failed."""
-    user_id, headers = _create_user(failing_client, 'fail@example.com')
+    user_id, headers = make_user()
     conversation_id = _existing_conversation(db_session, user_id)
-    _use_failing_graph(db_session)
+    # Modell wirft sofort. install_graph bringt einen InMemorySaver mit: Den braucht
+    # chat bei bestehender Unterhaltung, weil es zuerst get_state() aufruft.
+    install_graph(model_cls=FailingModel)
 
     response = failing_client.post(
         '/api/assistant/chat',
@@ -126,10 +95,10 @@ def test_model_error_creates_failed_run(failing_client, db_session):
     assert run.finished_at is not None
 
 
-def test_error_in_new_conversation(failing_client, db_session):
+def test_error_in_new_conversation(failing_client, db_session, make_user, install_graph):
     """Szenario „Fehler in neuer Unterhaltung“: keine Unterhaltung, conversation_id null."""
-    user_id, headers = _create_user(failing_client, 'failnew@example.com')
-    _use_failing_graph(db_session)
+    user_id, headers = make_user()
+    install_graph(model_cls=FailingModel)
 
     response = failing_client.post('/api/assistant/chat', json={'message': 'Hi'}, headers=headers)
 
@@ -144,11 +113,11 @@ def test_error_in_new_conversation(failing_client, db_session):
     assert run.user_id == user_id
 
 
-def test_failed_exchange_adds_no_messages(failing_client, db_session):
+def test_failed_exchange_adds_no_messages(failing_client, db_session, make_user, install_graph):
     """Szenario „Fehlgeschlagener Austausch“ (assistant-chat): 500, keine neue Zeile in messages."""
-    user_id, headers = _create_user(failing_client, 'failmsg@example.com')
+    user_id, headers = make_user()
     conversation_id = _existing_conversation(db_session, user_id)
-    _use_failing_graph(db_session)
+    install_graph(model_cls=FailingModel)
 
     response = failing_client.post(
         '/api/assistant/chat',
@@ -166,18 +135,19 @@ def test_failed_exchange_adds_no_messages(failing_client, db_session):
     assert contents == ['Alte Frage', 'Alte Antwort']
 
 
-def test_two_tools_in_a_row_are_logged_via_chat(client, db_session):
+def test_two_tools_in_a_row_are_logged_via_chat(
+        client, db_session, make_user, make_platform, install_graph,
+):
     """Szenario „Zwei Tools nacheinander“ über den echten Chat-Endpunkt."""
     # Arrange: eine Plattform mit einem offenen Incident, damit beide Tools echte Daten liefern
-    _, headers = _create_user(client, 'tools@example.com')
-    prod = Platform(name='DBTX_Prod', environment='prod')
-    db_session.add(prod)
-    db_session.flush()
+    _, headers = make_user()
+    prod = make_platform()
     db_session.add(Incident(platform_id=prod.id, title='Job customer_load schlägt fehl'))
     db_session.flush()
 
     # Drei Modell-Aufrufe: Tool 1, Tool 2 (mit der id aus Tool 1), Endantwort
-    model = FakeToolModel(messages=iter([
+    # Die Tools bekommen über install_graph dieselbe Test-Session und sehen die Daten von oben
+    install_graph(
         AIMessage(content='', tool_calls=[
             {'name': 'list_platforms', 'args': {}, 'id': 'call_1'},
         ]),
@@ -185,10 +155,7 @@ def test_two_tools_in_a_row_are_logged_via_chat(client, db_session):
             {'name': 'list_incidents', 'args': {'platform_id': prod.id, 'status': 'open'}, 'id': 'call_2'},
         ]),
         AIMessage(content='Bei DBTX_Prod ist ein Incident offen.'),
-    ]))
-    # Die Tools bekommen dieselbe Test-Session und sehen deshalb die Daten von oben
-    graph = build_graph(model=model, session_factory=lambda: nullcontext(db_session))
-    app.dependency_overrides[get_graph] = lambda: graph
+    )
 
     # Act
     response = client.post(
