@@ -7,6 +7,7 @@ from alembic import command
 from alembic.config import Config
 from contextlib import nullcontext
 from fastapi.testclient import TestClient
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -19,7 +20,7 @@ from app.assistant.tools import build_tools
 from app.config import settings
 from app.db import get_db
 from app.main import app
-from app.models import Platform, User
+from app.models import EMBEDDING_DIMENSIONS, Platform, User
 from app.routers.assistant import get_graph
 
 
@@ -208,3 +209,25 @@ def postgres_saver():
             return saver
 
         yield _open
+
+
+class CountingFakeEmbedding(DeterministicFakeEmbedding):
+    """
+    Fake-Embedding, das mitzählt: calls = Aufrufe von embed_documents, texts = eingebettete Texte.
+
+    Gleicher Text -> gleicher Vektor, kostet nichts, braucht kein Netz.
+    Mit dem Zähler lässt sich prüfen, dass unveränderte Dateien NICHT eingebettet werden.
+    """
+    calls: int = 0
+    texts: int = 0
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        self.texts += len(texts)
+        return super().embed_documents(texts)
+
+
+@pytest.fixture
+def fake_embedder() -> CountingFakeEmbedding:
+    """Frisches Fake-Embedding mit 1536 Dimensionen; Zähler beginnt bei 0."""
+    return CountingFakeEmbedding(size=EMBEDDING_DIMENSIONS)

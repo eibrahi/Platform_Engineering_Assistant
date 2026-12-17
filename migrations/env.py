@@ -11,7 +11,9 @@ from app.db import Base
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers=False: Sonst schaltet fileConfig alle Logger ab, die es schon gibt
+    # (z. B. app.services.documents, wenn alembic in den Tests nach dem Import der App läuft)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 logger = logging.getLogger('alembic.env')
 
 # Eine bereits gesetzte URL (z. B. aus den Tests) hat Vorrang vor der .env
