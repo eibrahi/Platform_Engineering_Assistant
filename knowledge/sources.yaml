@@ -30,56 +30,68 @@ repos:
     enabled: true
     include: ["**/databricks.yml", "**/resources/*.yml", "**/README.md"]
 
-  # --- abgeschaltet: erst nach 4b und nach einem Probelauf -----------------
+  # --- aktiv seit 18.12.2026 (nach 4b, Probelauf ≈ 2,5 Cent) ---------------
 
-  # Doku der Ressourcen, nicht der Go-Code
+  # Doku der Ressourcen, nicht der Go-Code. Ohne AWS und GCP: Wir nutzen Azure, und die
+  # Anleitungen für andere Clouds verdrängten in der Suche die passenden Treffer
   - name: databricks/terraform-provider-databricks
     dir: terraform-provider-databricks
     document_type: terraform_provider_docs
-    enabled: false
+    enabled: true
     include: ["docs/resources/*.md", "docs/data-sources/*.md", "docs/guides/*.md"]
+    exclude: ["docs/guides/aws-*.md", "docs/guides/gcp-*.md", "docs/guides/*-gcp.md",
+              "docs/*/aws_*.md", "docs/*/*instance_profile*.md"]
 
+  # Ohne AWS- und GCP-Beispiele (Ordner aws-*, gcp-*), aus demselben Grund
   - name: databricks/terraform-databricks-examples
     dir: terraform-databricks-examples
     document_type: terraform_example
-    enabled: false
+    enabled: true
     include: ["README.md", "examples/**/*.tf", "examples/**/*.md", "modules/**/*.tf", "modules/**/*.md"]
+    exclude: ["examples/aws*/**", "examples/gcp*/**", "modules/aws*/**", "modules/gcp*/**"]
 
-  # Gab es bei der Planung (Dezember 2026) noch nicht; Name prüfen, sobald es erscheint
+  # Gab es bei der Planung noch nicht; am 18.12.2026 vorhanden, Muster passen (17 Dateien)
   - name: Azure/terraform-azurerm-avm-res-databricks-accessconnector
     dir: terraform-azurerm-avm-res-databricks-accessconnector
     document_type: terraform_module
-    enabled: false
+    enabled: true
     include: ["*.tf", "README.md", "examples/**/*.tf", "examples/**/*.md"]
     exclude: ["**/_header.md", "**/_footer.md"]
 
-  # Index und Regeln der Azure Verified Modules; Muster nach dem Klonen per Probelauf prüfen
+  # Index und Regeln der Azure Verified Modules; ohne Bicep (52 von 219 Dateien), wir nutzen Terraform
   - name: Azure/Azure-Verified-Modules
     dir: Azure-Verified-Modules
     document_type: avm_docs
-    enabled: false
+    enabled: true
     include: ["docs/content/**/*.md"]
+    exclude: ["**/*bicep*/**", "**/*bicep*.md"]
 
-  # Sehr groß: nur die Doku der Databricks-Ressourcen, kein Go-Code
+  # Sehr groß: nur die Doku der Databricks-Ressourcen, kein Go-Code.
+  # Klonen mit Sparse-Checkout: git clone --depth 1 --filter=blob:none --sparse <url>,
+  # danach git -C terraform-provider-azurerm sparse-checkout set website/docs
   - name: hashicorp/terraform-provider-azurerm
     dir: terraform-provider-azurerm
     document_type: terraform_provider_docs
-    enabled: false
+    enabled: true
     include: ["website/docs/r/databricks_*.html.markdown", "website/docs/d/databricks_*.html.markdown"]
 
-  # Databricks CLI: Doku zu Bundles; Muster nach dem Klonen per Probelauf prüfen
+  - name: databricks-solutions/databricks-dab-examples
+    dir: databricks-dab-examples
+    document_type: bundle_example
+    enabled: true
+    include: ["**/databricks.yml", "**/resources/*.yml", "**/README.md"]
+
+  # --- abgeschaltet: wenig Nutzen (Probelauf 18.12.2026) ---------------------
+
+  # Databricks CLI: nur README und 6 interne Entwickler-Dokus; die Bundle-Doku liegt
+  # auf docs.databricks.com, der Rest der .md sind Tests und Agent-Regeln
   - name: databricks/cli
     dir: cli
     document_type: cli_docs
     enabled: false
     include: ["README.md", "docs/**/*.md", "bundle/**/*.md"]
 
-  - name: databricks-solutions/databricks-dab-examples
-    dir: databricks-dab-examples
-    document_type: bundle_example
-    enabled: false
-    include: ["**/databricks.yml", "**/resources/*.yml", "**/README.md"]
-
+  # Doku liegt als .md.tmpl (Go-Vorlagen) in template/, mit **/*.md nur 3 Dateien
   - name: databricks/mlops-stacks
     dir: mlops-stacks
     document_type: mlops_stack
