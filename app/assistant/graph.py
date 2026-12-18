@@ -1,5 +1,6 @@
 from typing import Annotated, TypedDict
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.messages import AnyMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -49,11 +50,28 @@ Incidents anlegen:
     angelegt wurde.
   - Alles andere (Incidents oder Plattformen ändern, schließen oder löschen)
     kannst du nicht. Sag das dem Benutzer und behaupte nie, etwas geändert zu haben.
+
+Wissensbasis:
+  - Bei Fragen zu Terraform, Databricks, Azure-Modulen (AVM) und Databricks Asset
+    Bundles rufst du zuerst search_knowledge auf und antwortest dann mit den Treffern.
+  - Nenne am Ende deiner Antwort die Treffer, die du benutzt hast, als
+    "Quellen:" mit Repo und Pfad, z. B. "Quellen: [1] Azure/… › README.md".
+  - Gib als Inhalt einer Quelle nur wieder, was in den Treffern steht. Erfinde keine
+    Variablen, Werte oder Pfade.
+  - Meldet search_knowledge "Keine passenden Stellen" oder passen die Treffer nicht
+    zur Frage (Ähnlichkeit deutlich unter den anderen), sag, dass die Wissensbasis
+    dazu nichts enthält. Allgemeines Wissen darfst du dann ergänzen, aber kennzeichne
+    es klar als solches und nicht als Quelle.
 """
 
 
 # 3. Graph erstellen und kompilieren
-def build_graph(checkpointer=None, model=None, session_factory=SessionLocal):
+def build_graph(
+        checkpointer=None,
+        model=None,
+        session_factory=SessionLocal,
+        embedder: Embeddings | None = None,
+):
     """
     Baut den Assistenten als Tool-Schleife:
     START → assistant ──(tool_calls?)──▶ tools ──▶ assistant
@@ -62,9 +80,11 @@ def build_graph(checkpointer=None, model=None, session_factory=SessionLocal):
     :param checkpointer: Speichert den State pro thread_id, None für Tests ohne Speicher
     :param model: Chat-Modell; ohne Angabe wird get_chat_model() erst beim Aufruf benutzt.
     :param session_factory: liefert die DB-Session für die Tools (Tests: Test-Session).
+    :param embedder: Embedding-Modell für search_knowledge; ohne Angabe wird
+        get_embedding_model() erst beim Aufruf des Tools benutzt (Tests: Fake).
     :return: der kompilierte Graph
     """
-    tools = build_tools(session_factory)
+    tools = build_tools(session_factory, embedder)
 
     # Assistant Node: als Closure, damit er model und tools kennt
     def assistant(state: State) -> dict:

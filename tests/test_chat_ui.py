@@ -47,11 +47,13 @@ class FakeApi:
 
     pending:     was GET .../pending-approval liefert
     decide:      (status_code, body) für POST .../approve und .../reject
+    chats:       Antworten für POST /chat der Reihe nach; ohne Angabe immer ein Vorschlag
     """
 
-    def __init__(self, pending=None, decide=(200, None)):
+    def __init__(self, pending=None, decide=(200, None), chats=None):
         self.pending = pending
         self.decide = decide
+        self.chats = iter(chats) if chats is not None else None
         self.posted = []  # welche URLs per POST aufgerufen wurden
 
     def get(self, url, **kwargs):
@@ -73,7 +75,11 @@ class FakeApi:
     def post(self, url, **kwargs):
         self.posted.append(url)
         if url.endswith('/chat'):
-            body = {'conversation_id': 7, 'answer': PROPOSAL_TEXT, 'pending_approval': PROPOSAL}
+            if self.chats is not None:
+                body = next(self.chats)
+            else:
+                body = {'conversation_id': 7, 'answer': PROPOSAL_TEXT,
+                        'pending_approval': PROPOSAL, 'sources': []}
             return _response('POST', url, 200, body)
         if url.endswith('/approve') or url.endswith('/reject'):
             status_code, body = self.decide
@@ -199,3 +205,118 @@ def test_server_error_after_decision_executed():
         # Der Hinweis erscheint nur einmal: beim nächsten Durchlauf ist er weg
         at.run()
         assert len(at.warning) == 0
+
+
+# --- Quellen unter der Antwort ----------------------------------------------------------
+
+def _source(path: str, url: str | None = 'default', meta=None, similarity: float = 0.82) -> dict:
+    """Eine Quelle, wie sie in ChatResponse.sources steht (SourceRef)."""
+    repo = 'databricks/bundle-examples'
+    return {
+        'document_id': 1, 'chunk_index': 0, 'source': repo, 'path': path,
+        'document_type': 'bundle_example', 'version': 'abc',
+        'meta': meta if meta is not None else {'headings': ['Usage']},
+        'similarity': similarity,
+        'url': f'https://github.com/{repo}/blob/abc/{path}' if url == 'default' else url,
+    }
+
+
+def _answer(text: str, sources: list[dict]) -> dict:
+    return {'conversation_id': 7, 'answer': text, 'pending_approval': None, 'sources': sources}
+
+
+def _ask(at: AppTest, question: str) -> AppTest:
+    at.chat_input[0].set_value(question).run()
+    return at
+
+
+def test_answer_with_sources():
+    """Szenario 'Antwort mit Quellen': Liste 'Quellen (2)' mit zwei Links unter der Antwort."""
+    api = FakeApi(chats=[_answer('Ein Job pro Bundle.', [
+        _source('README.md'),
+        _source('jobs/databricks.yml', meta={'key': 'bundle', 'keys': ['bundle', 'targets']},
+                similarity=0.5),
+    ])])
+    with patch('httpx.get', api.get), patch('httpx.post', api.post):
+        at = _ask(_run_app(), 'Wie baue ich ein Bundle?')
+
+    assert not at.exception
+    assert len(at.expander) == 1
+    assert at.expander[0].label == 'Quellen (2)'
+    lines = at.expander[0].markdown[0].value.split('\n')
+    assert lines == [
+        '- [databricks/bundle-examples › README.md › Usage]'
+        '(https://github.com/databricks/bundle-examples/blob/abc/README.md) · Ähnlichkeit 0.82',
+        '- [databricks/bundle-examples › jobs/databricks.yml › bundle, targets]'
+        '(https://github.com/databricks/bundle-examples/blob/abc/jobs/databricks.yml) · Ähnlichkeit 0.50',
+    ]
+
+
+def test_sources_stay_with_their_answer():
+    """Szenario 'Quellen bleiben bei der Antwort': nach einer zweiten Frage ohne Quellen
+    steht die Liste weiter unter der ersten Antwort, unter der zweiten keine."""
+    api = FakeApi(chats=[
+        _answer('Erste Antwort', [_source('README.md')]),
+        _answer('Zweite Antwort', []),
+    ])
+    with patch('httpx.get', api.get), patch('httpx.post', api.post):
+        at = _ask(_run_app(), 'Erste Frage')
+        at = _ask(at, 'Zweite Frage')
+
+    assert not at.exception
+    assert _chat_texts(at) == ['Erste Frage', 'Erste Antwort', 'Zweite Frage', 'Zweite Antwort']
+    first_answer, second_answer = at.chat_message[1], at.chat_message[3]
+    assert [e.label for e in first_answer.expander] == ['Quellen (1)']
+    assert len(second_answer.expander) == 0
+
+
+def test_answer_without_sources():
+    """Szenario 'Antwort ohne Quellen': keine Liste."""
+    api = FakeApi(chats=[_answer('Es gibt DBTX_Prod.', [])])
+    with patch('httpx.get', api.get), patch('httpx.post', api.post):
+        at = _ask(_run_app(), 'Welche Plattformen gibt es?')
+
+    assert not at.exception
+    assert _chat_texts(at)[-1] == 'Es gibt DBTX_Prod.'
+    assert len(at.expander) == 0
+
+
+def test_source_without_url_and_many_blocks():
+    """Ohne Commit kein Link; mehr als drei Blöcke werden mit … gekürzt."""
+    blocks = [f'variable v{i}' for i in range(5)]
+    api = FakeApi(chats=[_answer('Antwort', [
+        _source('variables.tf', url=None, meta={'block': blocks[0], 'blocks': blocks}),
+    ])])
+    with patch('httpx.get', api.get), patch('httpx.post', api.post):
+        at = _ask(_run_app(), 'Frage')
+
+    assert at.expander[0].markdown[0].value == (
+        '- databricks/bundle-examples › variables.tf › variable v0, variable v1, variable v2, …'
+        ' · Ähnlichkeit 0.82'
+    )
+
+
+def test_opened_conversation_has_no_sources():
+    """Aus der Seitenleiste geöffnete Unterhaltungen haben keine Quellen (der Verlauf kennt sie nicht)."""
+    api = FakeApi()
+    with patch('httpx.get', api.get), patch('httpx.post', api.post):
+        at = _run_app()
+        at.sidebar.button(key='conversation-7').click().run()
+
+    assert not at.exception
+    assert len(at.expander) == 0
+
+
+def test_follow_up_answer_shows_sources_without_rerun():
+    """Folgefrage in derselben Unterhaltung: kein st.rerun(), die Quellen müssen also beim
+    ersten Zeichnen der Antwort erscheinen (nicht erst über den Verlauf)."""
+    api = FakeApi(chats=[
+        _answer('Erste Antwort', []),
+        _answer('Zweite Antwort', [_source('README.md')]),
+    ])
+    with patch('httpx.get', api.get), patch('httpx.post', api.post):
+        at = _ask(_run_app(), 'Erste Frage')     # neue Unterhaltung: mit rerun
+        at = _ask(at, 'Zweite Frage')            # Folgefrage: ohne rerun
+
+    assert not at.exception
+    assert [e.label for e in at.chat_message[3].expander] == ['Quellen (1)']

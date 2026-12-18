@@ -33,8 +33,9 @@
 > - Freigaben (Human-in-the-loop): Der Assistent schlägt einen Incident vor, und angelegt wird er erst, wenn ein Mensch in der Oberfläche oder per API zustimmt. Technisch läuft das über LangGraph `interrupt()`.
 > - Gehärtete Tests: Ein Vorschlag übersteht einen Neustart (geprüft mit dem echten Postgres-Checkpointer), Live-Tests gegen OpenAI laufen getrennt mit `pytest -m live`, und ein Fehler nach der Freigabe wird vollständig protokolliert. Bei mehrdeutigen Plattformnamen fragt der Assistent nach.
 > - Grundlage für RAG: Dateien aus öffentlichen GitHub-Repos (zum Start das AVM-Modul für Databricks-Workspaces und `databricks/bundle-examples`) werden zerlegt, mit `text-embedding-3-small` eingebettet und in `pgvector` gespeichert. Unveränderte Dateien werden übersprungen, ein Probelauf zeigt vorher die Kosten. Ansehen lassen sie sich über `GET /api/documents`.
+> - RAG-Suche: `POST /api/rag/search` findet die passenden Stellen per Kosinus-Abstand (HNSW-Index). Der Assistent sucht selbst mit dem Tool `search_knowledge`, nennt die Quellen in der Antwort, und die Chat-Oberfläche zeigt sie mit Links auf GitHub.
 >
-> **Als Nächstes:** RAG-Suche und ein Tool, mit dem der Assistent das eingelesene Wissen mit Quellenangabe nutzt. Danach Runbooks und alte Incidents.
+> **Als Nächstes:** Runbooks und gelöste Incidents als Quellen, danach lesender Zugriff auf Databricks.
 >
 > **Noch nicht angebunden:** Azure, Databricks, Terraform und Langfuse.
 
@@ -117,7 +118,7 @@ Nicht jede Tabelle bekommt volles CRUD: **Stammdaten** werden frei verwaltet, **
 | Deployments | `POST /api/platforms/{id}/deployments`, `POST /api/deployments/{id}/plan`, `POST /api/deployments/{id}/approve`, `POST /api/deployments/{id}/apply` | geplant | Änderungen planen und freigeben; handelnder User vorläufig über Header `X-User-Id`. |
 | Agent-Läufe | `GET /api/agent-runs`, `GET /api/agent-runs/{id}` | ✅ umgesetzt | Nur lesen, der Assistant schreibt pro Chat-Austausch einen Lauf. Jeder sieht nur die eigenen Läufe, Admins sehen alle. Fehlertexte werden für Nicht-Admins verborgen. |
 | Dokumente | `GET /api/documents` (Filter `source`, `document_type`), `GET /api/documents/{id}` | ✅ umgesetzt | Eingelesene Dokumente ansehen, mit Zahl bzw. Liste ihrer Stücke, ohne Embeddings. Eingelesen wird nur über `scripts/ingest_repos.py`, ein `POST` gibt es nicht. |
-| RAG | `POST /api/rag/search` bzw. Tool `search_knowledge` | geplant | Wissensbasis durchsuchen, mit Quellenangabe. |
+| RAG | `POST /api/rag/search` (Body: `query`, optional `limit` 1–20, `source`, `document_type`) bzw. Tool `search_knowledge` | ✅ umgesetzt | Wissensbasis durchsuchen. Jeder Treffer hat Text, Repo, Pfad, Überschriften, Ähnlichkeit und einen Link auf GitHub beim eingelesenen Commit. Ohne `OPENAI_API_KEY` antwortet der Endpunkt mit 503. Das Tool filtert nur nach `document_type`, weil das Modell die Repo-Namen nicht kennt. |
 | Assistant | `POST /api/assistant/chat` | ✅ umgesetzt | Anfragen in natürlicher Sprache. Der Assistent liest Plattformen und Incidents über Tools. Will er einen Incident anlegen, enthält die Antwort einen Vorschlag in `pending_approval`. Bis zur Entscheidung ist die Unterhaltung gesperrt (409). |
 | Assistant | `GET /api/assistant/conversations`, `GET /api/assistant/conversations/{id}/messages` | ✅ umgesetzt | Unterhaltungen und Verlauf abrufen. |
 | Assistant | `POST /api/assistant/conversations/{id}/approve` und `.../reject`, `GET .../pending-approval` | ✅ umgesetzt | Einen vom Assistenten vorgeschlagenen Incident freigeben oder ablehnen. Freigeben dürfen nur `admin` und `platform_engineer`, ablehnen darf jeder Besitzer der Unterhaltung. |
@@ -159,6 +160,7 @@ Die Phasen laufen nicht streng nacheinander. Der Assistant-Chat (Phase 6) wurde 
 | 6 | Freigabe mit `interrupt()`: Der Assistent schlägt einen Incident vor, ein Mensch gibt ihn frei oder lehnt ihn ab (`add-incident-approval`) | ✅ |
 | 7 | Tests härten: Neustart mit Postgres-Checkpointer, Live-Tests gegen OpenAI, gemeinsame Fixtures, Fehler nach der Freigabe im Protokoll und in der Oberfläche (`add-assistant-test-hardening`) | ✅ |
 | 8 | RAG-Grundlage (Phase 4a): Repos einlesen, Chunking für Markdown, Terraform und YAML, Embeddings in `document_chunks`, Probelauf mit Kosten, Lese-API (`add-document-store`) | ✅ |
+| 9 | RAG-Suche (Phase 4b): HNSW-Index, `POST /api/rag/search`, Tool `search_knowledge`, Quellen in Chat-Antwort und Oberfläche, bereinigte Überschriften (`add-rag-search`) | ✅ |
 
 ### Technische Entscheidungen
 
@@ -207,6 +209,8 @@ python scripts/ingest_repos.py --repos-dir ~/repos-knowledge --only databricks/b
 ```
 
 Ein zweiter Lauf ohne Änderung im Repo kostet nichts: Jede Datei hat einen SHA-256-Hash, unveränderte Dateien werden übersprungen, geänderte ersetzt und gelöschte entfernt. Fehlt ein Klon, gibt es eine Warnung, und seine Dokumente bleiben erhalten. Die beiden Start-Repos haben zusammen rund 100.000 Token, das Einlesen kostet etwa 0,2 Cent.
+
+**Nach einer Änderung an den Zerlegungsregeln** (`app/services/chunking.py`) wird `CHUNKER_VERSION` erhöht. Die Regelversion steckt im Hash, deshalb gilt beim nächsten Einlesen jede Datei als geändert und wird neu zerlegt und eingebettet. Vorher mit `--dry-run` die Kosten ansehen.
 
 ### Projektstruktur
 

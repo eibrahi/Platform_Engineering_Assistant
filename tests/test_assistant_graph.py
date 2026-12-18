@@ -1,11 +1,15 @@
 from contextlib import nullcontext
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
-from app.assistant.graph import build_graph
+from app.assistant.graph import SYSTEM_PROMPT, build_graph
+from app.assistant.tools import NO_HITS_MESSAGE
 from app.main import app
 from app.models import Incident, Platform
-from app.routers.assistant import  get_graph
+from app.routers.assistant import get_graph
+from app.services.documents import ingest_file
 from tests.conftest import FakeToolModel
 
 
@@ -108,3 +112,44 @@ def test_chat_with_tool_call_stores_only_question_and_answer(client, db_session)
         ('user', 'Welche Plattformen gibt es?'),
         ('assistant', 'Es gibt DBTX_Prod.'),
     ]
+
+
+def test_graph_search_knowledge_puts_hits_into_artifact(db_session, fake_embedder):
+    """Der Graph reicht das Embedding-Modell an search_knowledge weiter; die ToolMessage
+    trägt den Text für das Modell und die Treffer als artifact (auch durch den Checkpointer)."""
+    ingest_file(db_session, 'databricks/bundle-examples', 'jobs/databricks.yml',
+                'bundle:\n  name: jobs\n', 'c' * 40, 'bundle_example', fake_embedder)
+    queries_before = fake_embedder.queries
+    model = FakeToolModel(messages=iter([
+        AIMessage(content='', tool_calls=[{
+            'name': 'search_knowledge', 'args': {'query': 'bundle:\n  name: jobs'}, 'id': 'call_1',
+        }]),
+        AIMessage(content='Ein Bundle heißt jobs. Quellen: [1] databricks/bundle-examples'),
+    ]))
+    graph = build_graph(
+        checkpointer=InMemorySaver(),
+        model=model,
+        session_factory=lambda: nullcontext(db_session),
+        embedder=fake_embedder,
+    )
+    config = {'configurable': {'thread_id': 'rag-1'}}
+
+    graph.invoke({'messages': [HumanMessage('Wie heißt das Bundle?')]}, config)
+
+    # aus dem Checkpoint gelesen, nicht aus dem Rückgabewert: das artifact übersteht das Speichern
+    messages = graph.get_state(config).values['messages']
+    tool_message = next(m for m in messages if isinstance(m, ToolMessage))
+    assert tool_message.name == 'search_knowledge'
+    assert tool_message.content.startswith('[1] databricks/bundle-examples › jobs/databricks.yml')
+    assert tool_message.artifact[0]['path'] == 'jobs/databricks.yml'
+    assert tool_message.artifact[0]['similarity'] == pytest.approx(1.0)
+    assert fake_embedder.queries == queries_before + 1   # das übergebene Fake wurde benutzt
+
+
+def test_system_prompt_has_knowledge_rules():
+    """Die Regeln zur Wissensbasis stehen im Prompt (ob das Modell sie befolgt, prüft ein Live-Test)."""
+    assert 'search_knowledge' in SYSTEM_PROMPT
+    assert 'Quellen:' in SYSTEM_PROMPT
+    # Der Prompt zitiert die Meldung des Tools; ändert sich die Meldung, muss der Prompt mit
+    assert NO_HITS_MESSAGE.startswith('Keine passenden Stellen')
+    assert 'Keine passenden Stellen' in SYSTEM_PROMPT

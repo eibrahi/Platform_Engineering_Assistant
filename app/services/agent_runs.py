@@ -14,6 +14,11 @@ from sqlalchemy.orm import Session
 
 from app.models import AgentRun, User
 from app.schemas.agent_run import AgentRunStatus
+from app.schemas.search import SourceRef
+
+# Name des Such-Tools in app/assistant/tools.py. Hier als Text statt Import: Der Service
+# soll nicht vom Assistant-Paket abhängen (ein Test prüft, dass der Name übereinstimmt).
+SEARCH_TOOL_NAME = 'search_knowledge'
 
 
 def _current_exchange(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -75,6 +80,28 @@ def build_run_output(messages: list[BaseMessage]) -> dict[str, Any]:
         # total_tokens lassen wir weg: lässt sich jederzeit ausrechnen, die Spec verlangt nur diese zwei
         'usage': {'input_tokens': input_tokens, 'output_tokens': output_tokens},
     }
+
+
+def extract_sources(messages: list[BaseMessage]) -> list[SourceRef]:
+    """Die Quellen des aktuellen Austauschs: alle Treffer aus search_knowledge.
+
+    Die Treffer stehen strukturiert in ToolMessage.artifact (content_and_artifact), der
+    Text der Antwort muss also nicht zerlegt werden. Reihenfolge des ersten Auftretens;
+    dasselbe Stück (document_id, chunk_index) nur einmal. SourceRef lässt den Text
+    des Stücks weg: Pydantic ignoriert das überzählige Feld content.
+    """
+    sources: list[SourceRef] = []
+    seen: set[tuple[int, int]] = set()
+    for m in _current_exchange(messages):
+        # artifact kann None sein, z. B. wenn das Tool mit einem Fehler endete
+        if not isinstance(m, ToolMessage) or m.name != SEARCH_TOOL_NAME or not m.artifact:
+            continue
+        for hit in m.artifact:
+            key = (hit['document_id'], hit['chunk_index'])
+            if key not in seen:
+                seen.add(key)
+                sources.append(SourceRef.model_validate(hit))
+    return sources
 
 
 # --- Lesen mit Sichtbarkeit -------------------------------------------------

@@ -6,6 +6,8 @@ import streamlit as st
 API_URL = 'http://localhost:8000/api/assistant'
 USER_ID = 1  # Übergangslösung bis zum Login, wie der Header in der API
 HEADERS = {'X-User-Id': str(USER_ID)}
+# So viele Terraform-Blöcke bzw. YAML-Schlüssel nennt eine Quellenangabe höchstens
+MAX_LABEL_ITEMS = 3
 
 
 def api_get(path: str):
@@ -17,6 +19,37 @@ def api_get(path: str):
 def format_time(iso_text: str) -> str:
     # Die API liefert UTC; astimezone() rechnet in die Zeit deines Rechner um
     return datetime.fromisoformat(iso_text).astimezone().strftime('%d.%m. %H:%M')
+
+
+def source_label(source: dict) -> str:
+    """
+    Quellenangabe wie 'Repo › Pfad › Überschrift'.
+
+    Gleiche Regel wie hit_label() in app/services/search.py. Die Oberfläche darf aber
+    nichts aus app/ importieren (sie spricht nur HTTP), deshalb hier ein zweites Mal.
+    """
+    parts = [source['source'], source['path']]
+    meta = source.get('meta') or {}
+    if headings := meta.get('headings'):
+        parts.extend(headings)
+    elif items := meta.get('blocks') or meta.get('keys'):
+        shown = ', '.join(items[:MAX_LABEL_ITEMS])
+        parts.append(shown + (', …' if len(items) > MAX_LABEL_ITEMS else ''))
+    return ' › '.join(parts)
+
+
+def show_sources(sources: list[dict] | None) -> None:
+    """Aufklappbare Liste der Quellen unter einer Antwort; ohne Quellen nichts."""
+    if not sources:
+        return
+    with st.expander(f'Quellen ({len(sources)})'):
+        lines = []
+        for source in sources:
+            label = source_label(source)
+            # Ohne Commit gibt es keinen Link, dann nur der Text
+            text = f"[{label}]({source['url']})" if source.get('url') else label
+            lines.append(f"- {text} · Ähnlichkeit {source['similarity']:.2f}")
+        st.markdown('\n'.join(lines))
 
 
 def decide(action: str) -> None:
@@ -109,6 +142,9 @@ with st.sidebar:
 for message in st.session_state.messages:
     with st.chat_message(message['role']):
         st.markdown(message['content'])
+        # Nur Antworten aus dieser Sitzung haben Quellen; der Verlauf aus der API
+        # (/messages) kennt sie nicht, dort fehlt der Schlüssel
+        show_sources(message.get('sources'))
 
 # Hinweis aus dem letzten Durchlauf einmal zeigen; pop() löscht ihn dabei
 if notice := st.session_state.pop('notice', None):
@@ -145,8 +181,13 @@ if prompt := st.chat_input(
         data = response.json()
         st.session_state.conversation_id = data['conversation_id']
         st.markdown(data['answer'])
+        show_sources(data['sources'])
 
-    st.session_state.messages.append({'role': 'assistant', 'content': data['answer']})
+    # Die Quellen kommen mit in den Verlauf der Seite, damit sie bei jedem Neuaufbau
+    # unter IHRER Antwort stehen bleiben
+    st.session_state.messages.append(
+        {'role': 'assistant', 'content': data['answer'], 'sources': data['sources']}
+    )
     st.session_state.pending = data['pending_approval']
     # Neu aufbauen, wenn die Seitenleiste die neue Unterhaltung zeigen soll
     # oder wenn Knöpfe erscheinen und das Eingabefeld gesperrt werden muss

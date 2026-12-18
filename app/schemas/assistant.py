@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.incident import IncidentSeverity
+from app.schemas.search import SourceRef
 
 
 class ChatRequest(BaseModel):
@@ -29,6 +30,8 @@ class ChatResponse(BaseModel):
     answer: str
     # Gesetzt, wenn der Assistent einen Incident vorschlägt und auf Freigabe wartet
     pending_approval: IncidentProposal | None = None
+    # Treffer von search_knowledge in DIESEM Austausch (ohne Text); sonst leer
+    sources: list[SourceRef] = Field(default_factory=list)
 
 
 class ConversationRead(BaseModel):

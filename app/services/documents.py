@@ -20,6 +20,7 @@ from sqlalchemy import Row, delete, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import Document, DocumentChunk
+from app.services import chunking
 from app.services.chunking import chunk_text, kind_for_path
 from app.services.sources import RepoConfig, select_files
 
@@ -47,8 +48,15 @@ class RepoSummary:
 
 
 def content_hash(content: str) -> str:
-    """SHA-256 des Inhalts als 64 Hex-Zeichen; erkennt geänderte Dateien."""
-    return hashlib.sha256(content.encode('utf-8')).hexdigest()
+    """SHA-256 aus Version der Zerlegungsregeln und Inhalt, als 64 Hex-Zeichen.
+
+    Erkennt geänderte Dateien UND geänderte Regeln: Steigt CHUNKER_VERSION, passt kein
+    gespeicherter Hash mehr, und jede Datei wird beim nächsten Einlesen neu zerlegt.
+    chunking.CHUNKER_VERSION wird bei jedem Aufruf gelesen (nicht beim Import kopiert),
+    damit ein Test die Version mit monkeypatch ändern kann.
+    """
+    data = f'chunker-v{chunking.CHUNKER_VERSION}\n{content}'
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()
 
 
 def ingest_file(
