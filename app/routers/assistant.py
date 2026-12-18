@@ -20,7 +20,7 @@ from app.schemas.assistant import (
     IncidentProposal,
     MessageRead,
 )
-from app.services.agent_runs import build_run_output
+from app.services.agent_runs import build_run_output, extract_sources
 
 router = APIRouter(prefix='/api/assistant', tags=['assistant'])
 
@@ -172,6 +172,8 @@ def chat(data: ChatRequest, db: DbSession, graph: AssistantGraph, user: CurrentU
         conversation_id=conversation.id,
         answer=answer,
         pending_approval=proposal,
+        # Wie build_run_output: nur der aktuelle Austausch, nicht die ganze Unterhaltung
+        sources=extract_sources(result['messages']),
     )
 
 
@@ -351,6 +353,8 @@ def _decide(
     db.add(Message(conversation_id=conversation.id, role='assistant', content=answer))
     db.commit()
 
+    # Ohne sources: Nach einer Entscheidung wird nicht gesucht. Suchen VOR dem Vorschlag
+    # gehören zur Antwort von /chat und standen dort schon.
     return ChatResponse(
         conversation_id=conversation.id,
         answer=answer,

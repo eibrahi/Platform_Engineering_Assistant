@@ -67,8 +67,8 @@ def client(db_session) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def tools(db_session):
-    tool_list = build_tools(session_factory=lambda: nullcontext(db_session))
+def tools(db_session, fake_embedder):
+    tool_list = build_tools(session_factory=lambda: nullcontext(db_session), embedder=fake_embedder)
     return {t.name: t for t in tool_list}
 
 
@@ -152,7 +152,7 @@ def make_platform(db_session):
 
 
 @pytest.fixture
-def install_graph(db_session):
+def install_graph(db_session, fake_embedder):
     """
     install_graph(*answers, model_cls=FakeToolModel, checkpointer=None) -> graph
 
@@ -166,6 +166,7 @@ def install_graph(db_session):
             checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
             model=model_cls(messages=iter(answers)),
             session_factory=lambda: nullcontext(db_session),
+            embedder=fake_embedder,
         )
         app.dependency_overrides[get_graph] = lambda: graph
         return graph
@@ -213,18 +214,24 @@ def postgres_saver():
 
 class CountingFakeEmbedding(DeterministicFakeEmbedding):
     """
-    Fake-Embedding, das mitzählt: calls = Aufrufe von embed_documents, texts = eingebettete Texte.
+    Fake-Embedding, das mitzählt: calls = Aufrufe von embed_documents, texts = eingebettete Texte,
+    queries = Aufrufe von embed_query (eine Frage für die Suche).
 
     Gleicher Text -> gleicher Vektor, kostet nichts, braucht kein Netz.
     Mit dem Zähler lässt sich prüfen, dass unveränderte Dateien NICHT eingebettet werden.
     """
     calls: int = 0
     texts: int = 0
+    queries: int = 0
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         self.calls += 1
         self.texts += len(texts)
         return super().embed_documents(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        self.queries += 1
+        return super().embed_query(text)
 
 
 @pytest.fixture

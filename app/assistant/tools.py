@@ -1,21 +1,46 @@
+from langchain_core.embeddings import Embeddings
 from langchain_core.tools import tool
 from langgraph.types import interrupt
+
+from app.llm import get_embedding_model
 
 from app.schemas.assistant import IncidentProposal
 from app.schemas.platform import Environment, PlatformRead
 from app.schemas.incident import IncidentStatus, IncidentSeverity, IncidentRead
 from app.services import platforms as platform_service
 from app.services import incidents as incident_service
+from app.services import search as search_service
 
 # Höchstzahl an Incidents pro Tool-Aufruf (spart Token)
 MAX_INCIDENTS = 50
+# Höchstzahl an Treffern pro Suche: bis zu 800 Token pro Stück, also höchstens ~4000 Token
+MAX_SEARCH_HITS = 5
+# Antwort des Such-Tools, wenn nichts gefunden wurde
+NO_HITS_MESSAGE = 'Keine passenden Stellen in der Wissensbasis gefunden.'
 
 
-def build_tools(session_factory) -> list:
+def format_hits(hits: list) -> str:
+    """Treffer als Text für das Modell: nummeriert, je Quelle, Ähnlichkeit und Text des Stücks.
+
+    Die Nummern [1], [2], … kann das Modell in seiner Antwort als Verweis benutzen.
+    """
+    if not hits:
+        return NO_HITS_MESSAGE
+    return '\n\n'.join(
+        f'[{number}] {search_service.hit_label(hit)} (Ähnlichkeit {hit.similarity:.2f})\n'
+        f'{hit.content}'
+        for number, hit in enumerate(hits, start=1)
+    )
+
+
+def build_tools(session_factory, embedder: Embeddings | None = None) -> list:
     """
     Baut die Lese-Tools des Assistenten.
     session_factory liefert pro Aufruf eine Datenbank-Session als Kontextmanager
     (in Produktion SessionLocal, im Test lambda: nullcontext(db_session)).
+    embedder ist das Embedding-Modell für search_knowledge; ohne Angabe wird
+    get_embedding_model() erst beim Aufruf des Tools geholt (wie das Chat-Modell im Graph),
+    damit die App auch ohne Key startet und Tests ohne Key auskommen.
     """
 
     @tool
@@ -142,4 +167,40 @@ def build_tools(session_factory) -> list:
             db.commit()
             return f'Incident {incident.id} angelegt: {incident.title}'
 
-    return [list_platforms, get_platform, list_incidents, create_incident]
+    @tool(response_format='content_and_artifact')
+    def search_knowledge(
+            query: str,
+            document_type: str | None = None,
+    ) -> tuple[str, list[dict]]:
+        """
+        Sucht in der Wissensbasis nach Textstellen, die zur Frage passen, auch wenn sie
+        andere Wörter benutzen. Die Wissensbasis enthält Terraform-Module für Azure
+        Databricks (Azure Verified Modules), Beispiele für Databricks Asset Bundles und
+        später weitere Doku.
+
+        Benutze dieses Tool bei Fragen zu Terraform, Databricks, Azure-Modulen und Asset
+        Bundles, bevor du antwortest. Formuliere query als vollständige Frage oder
+        Beschreibung, z. B. "Welche Eingaben verlangt das Workspace-Modul?".
+        Es kommen höchstens 5 Treffer, nummeriert [1], [2], …, jeweils mit Quelle
+        (Repo › Pfad › Überschrift) und Ähnlichkeit (1 = sehr ähnlich, um 0 = unpassend).
+
+        Args:
+            query: Die Frage oder das gesuchte Thema.
+            document_type: Optional, nur diese Art. Gültig sind genau: 'terraform_module',
+                'terraform_example', 'terraform_provider_docs', 'avm_docs',
+                'bundle_example', 'cli_docs', 'mlops_stack'. Nur angeben, wenn die Frage
+                eindeutig zu einer Art gehört; im Zweifel weglassen.
+        """
+        # Bewusst kein Filter auf das Repo (source): Die Repo-Namen kennt das Modell nicht.
+        # Im Live-Test hat es 'Azure/terraform-azurerm-databricks' geraten, das Repo heißt
+        # '...-avm-res-databricks-workspace', und der Filter schloss alles aus.
+        model = embedder if embedder is not None else get_embedding_model()
+        with session_factory() as db:
+            hits = search_service.search_knowledge(
+                db, model, query, limit=MAX_SEARCH_HITS, document_type=document_type,
+            )
+        # content (Text) liest das Modell; artifact (die Treffer als Dicts) landet in
+        # ToolMessage.artifact, das Modell sieht es nicht, die App liest daraus die Quellen.
+        return format_hits(hits), [hit.model_dump(mode='json') for hit in hits]
+
+    return [list_platforms, get_platform, list_incidents, create_incident, search_knowledge]

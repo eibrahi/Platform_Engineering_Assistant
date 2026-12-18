@@ -1,6 +1,6 @@
 """Tests für die Tabellen documents und document_chunks (ohne Embedding-Modell)."""
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.models import EMBEDDING_DIMENSIONS, Document, DocumentChunk
@@ -51,3 +51,18 @@ def test_same_source_and_path_is_rejected(db_session):
     db_session.add(_document())
     with pytest.raises(IntegrityError):
         db_session.flush()
+
+
+def test_embedding_has_hnsw_cosine_index(db_session):
+    """Die Suche braucht einen HNSW-Index mit vector_cosine_ops auf embedding."""
+    indexdef = db_session.scalar(
+        text(
+            "SELECT indexdef FROM pg_indexes "
+            "WHERE tablename = 'document_chunks' "
+            "AND indexname = 'document_chunks_embedding_hnsw_idx'"
+        )
+    )
+    assert indexdef is not None
+    assert 'USING hnsw' in indexdef
+    assert 'embedding vector_cosine_ops' in indexdef
+    assert 'm=16' in indexdef.replace("'", '')

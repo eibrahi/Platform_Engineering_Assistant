@@ -1,7 +1,7 @@
 """Tests für das Zerlegen in Stücke (reine Funktionen, ohne DB und Netz)."""
 import pytest
 
-from app.services.chunking import MAX_TOKENS, chunk_text, count_tokens, kind_for_path
+from app.services.chunking import MAX_TOKENS, chunk_text, clean_heading, count_tokens, kind_for_path
 
 
 def _paragraph(number: int) -> str:
@@ -317,3 +317,34 @@ def test_markdown_small_section_stays_before_sibling():
 
     assert [chunk.meta['headings'] for chunk in chunks] == [['Outputs'], ['Modules']]
     assert chunks[0].content == '## Outputs\n\nNo outputs.'
+
+
+@pytest.mark.parametrize(('title', 'expected'), [
+    # terraform-docs: Anker, Link und Escape in einer Überschrift
+    ('<a name="input_location"></a> [location](#input\\_location)', 'location'),
+    ('[Databricks-Workspace](https://github.com/Azure/x) Modul', 'Databricks-Workspace Modul'),
+    ('![Logo](logo.png) Übersicht', 'Logo Übersicht'),
+    ('input\\_location', 'input_location'),
+    ('Required   Inputs', 'Required Inputs'),
+    ('Usage', 'Usage'),
+])
+def test_clean_heading(title, expected):
+    assert clean_heading(title) == expected
+
+
+def test_clean_heading_keeps_original_if_nothing_left():
+    """Eine Überschrift nur aus einem Anker wird nicht leer."""
+    assert clean_heading('<a name="x"></a>') == '<a name="x"></a>'
+
+
+def test_markdown_meta_has_clean_headings_but_text_is_unchanged():
+    """Szenario 'Überschrift mit Anker und Link': meta bereinigt, Text unverändert."""
+    heading = '### <a name="input_location"></a> [location](#input\\_location)'
+    text = f'## Required Inputs\n\n{_paragraph(1)}\n\n{heading}\n\n{_paragraph(2)}'
+
+    chunks = chunk_text(text, 'markdown')
+
+    location = [chunk for chunk in chunks if 'Absatz 2' in chunk.content]
+    assert len(location) == 1
+    assert location[0].meta == {'headings': ['Required Inputs', 'location']}
+    assert heading in location[0].content

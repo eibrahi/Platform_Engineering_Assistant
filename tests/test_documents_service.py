@@ -5,6 +5,7 @@ import numpy as np
 from sqlalchemy import func, select
 
 from app.models import EMBEDDING_DIMENSIONS, Document, DocumentChunk
+from app.services import chunking
 from app.services.documents import content_hash, ingest_file, remove_missing
 
 SOURCE = 'Azure/terraform-azurerm-avm-res-databricks-workspace'
@@ -78,6 +79,13 @@ def test_content_hash():
     assert content_hash('a') != content_hash('b')
 
 
+def test_content_hash_depends_on_chunker_version(monkeypatch):
+    """Gleicher Inhalt, andere Regelversion -> anderer Hash."""
+    before = content_hash('a')
+    monkeypatch.setattr(chunking, 'CHUNKER_VERSION', chunking.CHUNKER_VERSION + 1)
+    assert content_hash('a') != before
+
+
 def _chunk_ids(db_session, document_id: int) -> list[int]:
     return list(db_session.scalars(
         select(DocumentChunk.id).where(DocumentChunk.document_id == document_id).order_by(DocumentChunk.chunk_index)
@@ -137,6 +145,28 @@ def test_changed_file_replaces_chunks(db_session, fake_embedder):
     assert document.chunks[-1].meta['headings'][-1] == 'Outputs'
     assert not set(_chunk_ids(db_session, document.id)) & set(old_ids)
     assert db_session.scalar(select(func.count()).where(DocumentChunk.id.in_(old_ids))) == 0
+
+
+def test_changed_chunker_version_reingests_unchanged_file(db_session, fake_embedder, monkeypatch):
+    """Szenario 'Geänderte Zerlegungsregeln': gleicher Inhalt, höhere Version -> neu zerlegt."""
+    _ingest(db_session, fake_embedder)
+    document = db_session.scalar(select(Document).where(Document.path == 'README.md'))
+    _backdate(db_session, document)
+    old_hash = document.content_hash
+    old_ids = _chunk_ids(db_session, document.id)
+    calls_before = fake_embedder.calls
+
+    monkeypatch.setattr(chunking, 'CHUNKER_VERSION', chunking.CHUNKER_VERSION + 1)
+    result = _ingest(db_session, fake_embedder)   # derselbe Inhalt wie vorher
+
+    assert result == 'updated'
+    assert fake_embedder.calls == calls_before + 1   # neu eingebettet
+    db_session.expire_all()
+    document = db_session.get(Document, document.id)
+    assert document.content_hash != old_hash
+    assert document.content_hash == content_hash(README)   # Hash mit der neuen Version
+    assert document.updated_at > OLD_TIME
+    assert not set(_chunk_ids(db_session, document.id)) & set(old_ids)
 
 
 OTHER_SOURCE = 'databricks/bundle-examples'

@@ -19,6 +19,14 @@ from typing import Any
 
 import tiktoken
 
+# Version der Zerlegungsregeln. ERHÖHEN, wenn sich an den Regeln in dieser Datei etwas
+# ändert, das andere Stücke oder andere meta-Angaben ergibt. Die Version geht in den
+# Hash jedes Dokuments ein (documents.content_hash()); danach gilt beim nächsten Einlesen
+# jede Datei als geändert und wird neu zerlegt und eingebettet.
+#   1: Regeln aus 4a (add-document-store)
+#   2: Überschriften in meta['headings'] bereinigt (clean_heading)
+CHUNKER_VERSION = 2
+
 # Obergrenze pro Stück; nach 4b (Suche) ggf. anpassen
 MAX_TOKENS = 800
 # Dieselbe Kodierung wie text-embedding-3-small
@@ -27,11 +35,18 @@ ENCODING_NAME = 'cl100k_base'
 PARAGRAPH_SEPARATOR = '\n\n'
 # Überschriften der Ebenen 1 bis 3, die einen neuen Abschnitt beginnen; '####' zählt nicht
 MARKDOWN_HEADING = re.compile(r'(#{1,3})\s+(.*\S)')
-# Beginn oder Ende eines Code-Blocks; darin ist '# Kommentar' keine Überschrift
 # Markdown-Abschnitte darunter wandern vor ihr erstes Unterkapitel (z. B. terraform-docs:
 # '## Required Inputs / The following input variables are required:' mit 11 Token)
 MIN_SECTION_TOKENS = 30
+# Beginn oder Ende eines Code-Blocks; darin ist '# Kommentar' keine Überschrift
 MARKDOWN_FENCE = ('```', '~~~')
+# Zum Bereinigen von Überschriften (nur für meta['headings'], der Text bleibt, wie er ist):
+# HTML-Tag wie '<a name="input_location">' oder '</a>'
+HTML_TAG = re.compile(r'<[^>]+>')
+# Markdown-Link '[Text](Ziel)' oder Bild '![Text](Ziel)'; übrig bleibt der Text
+MARKDOWN_LINK = re.compile(r'!?\[([^\]]*)\]\([^)]*\)')
+# Backslash-Escape wie '\_' in 'input\_location'; übrig bleibt das Zeichen
+MARKDOWN_ESCAPE = re.compile(r'\\([\\`*_{}\[\]()#+\-.!|<>~])')
 # Zeile in Spalte 0, die einen Terraform-Block der obersten Ebene beginnt; '{' steht nach
 # terraform fmt immer in derselben Zeile (auch bei Einzeilern wie 'data "x" "y" {}')
 TERRAFORM_BLOCK = re.compile(
@@ -95,6 +110,22 @@ def chunk_text(text: str, kind: str = 'text') -> list[Chunk]:
     return _pack(sections)
 
 
+def clean_heading(title: str) -> str:
+    """Bereinigt eine Markdown-Überschrift für Quellenangaben.
+
+    '<a name="input_location"></a> [location](#input\\_location)' wird zu 'location':
+    HTML-Tags weg, Links auf ihren Text gekürzt, Escapes aufgelöst, Leerraum zusammengefasst.
+    Bleibt nichts übrig (Überschrift nur aus einem Anker), kommt der Originaltext zurück:
+    eine hässliche Überschrift ist besser als eine leere.
+    """
+    cleaned = HTML_TAG.sub('', title)
+    # Das Ziel eines Links fällt komplett weg, auch wenn darin ein Escape steht
+    cleaned = MARKDOWN_LINK.sub(r'\1', cleaned)
+    cleaned = MARKDOWN_ESCAPE.sub(r'\1', cleaned)
+    cleaned = ' '.join(cleaned.split())
+    return cleaned or title
+
+
 def _sections_text(text: str) -> list[Section]:
     """Art 'text': der ganze Text ist ein Abschnitt; geteilt wird nur, wenn er zu groß ist."""
     return [Section(text)]
@@ -124,7 +155,7 @@ def _sections_markdown(text: str) -> list[Section]:
             level = len(match.group(1))
             # Gleich tiefe oder tiefere Überschriften sind damit zu Ende
             path = [(lvl, title) for lvl, title in path if lvl < level]
-            path.append((level, match.group(2).rstrip('#').strip()))
+            path.append((level, clean_heading(match.group(2).rstrip('#').strip())))
         lines.append(line)
     close_section()
     # Der Teil vor der ersten Überschrift ist oft leer; _pack lässt leere Stücke weg

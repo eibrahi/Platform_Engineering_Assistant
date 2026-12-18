@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func, true
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -110,7 +110,7 @@ class Document(Base):
     document_type: Mapped[str] = mapped_column(String(50))
     version: Mapped[str | None] = mapped_column(String(50))  # Commit-Hash des Klons
     content: Mapped[str] = mapped_column(Text)
-    content_hash: Mapped[str] = mapped_column(String(64))  # SHA-256: erkennt geänderte Dateien
+    content_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 aus Regelversion und Inhalt
     created_at: Mapped[datetime] = created_at_column()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
@@ -132,6 +132,16 @@ class DocumentChunk(Base):
     __table_args__ = (
         UniqueConstraint('document_id', 'chunk_index',
                          name='document_chunks_document_id_chunk_index_key'),
+        # HNSW-Index für die Suche nach Kosinus-Abstand (Operator <=>).
+        # vector_cosine_ops muss zum Abstand der Abfrage passen, sonst nutzt
+        # Postgres den Index nicht. m und ef_construction sind die Standardwerte.
+        Index(
+            'document_chunks_embedding_hnsw_idx',
+            'embedding',
+            postgresql_using='hnsw',
+            postgresql_with={'m': 16, 'ef_construction': 64},
+            postgresql_ops={'embedding': 'vector_cosine_ops'},
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
